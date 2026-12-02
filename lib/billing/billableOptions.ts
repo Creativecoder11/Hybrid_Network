@@ -4,6 +4,7 @@ import { User, CUSTOMER_PROFILE_FILTER } from "@/models/User";
 import { Subscription } from "@/models/Subscription";
 import { buildPlanSpecLabel } from "@/lib/billing/billingStats";
 import type { BillableCustomerOption } from "@/lib/types/billing";
+import { planMonthlyTotal } from "@/lib/plans/pricing";
 
 /** One option per Customer Account with an active subscription. */
 export async function getBillableCustomerOptions(): Promise<BillableCustomerOption[]> {
@@ -29,6 +30,7 @@ export async function getBillableCustomerOptions(): Promise<BillableCustomerOpti
         name: string;
         provider: string;
         monthlyPrice: number;
+        additionalCost?: number | null;
         currency: string;
         speedMbps?: number | null;
         sharedRatio?: string | null;
@@ -44,7 +46,8 @@ export async function getBillableCustomerOptions(): Promise<BillableCustomerOpti
         planName: plan.name,
         planProvider: plan.provider,
         planSpecLabel: buildPlanSpecLabel(plan),
-        planMonthlyPrice: plan.monthlyPrice,
+        // What gets billed each month: base price plus the plan's additional cost.
+        planMonthlyPrice: planMonthlyTotal(plan),
         planCurrency: plan.currency ?? "USD",
       };
     })

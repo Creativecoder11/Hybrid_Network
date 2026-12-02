@@ -117,10 +117,18 @@ export default async function PortalPlansPage() {
                 <p className="text-xs font-medium uppercase tracking-wide text-accent-green">Hybrid Networks plan · {plan.provider}</p>
                 <p className="mt-1 text-lg font-bold text-text-primary">{plan.planName}</p>
               </div>
-              <p className="text-2xl font-bold text-text-primary">
-                {formatCurrency(plan.monthlyPrice, plan.currency)}
-                <span className="text-sm font-normal text-text-muted">/mo</span>
-              </p>
+              <div className="sm:text-right">
+                <p className="text-2xl font-bold text-text-primary">
+                  {formatCurrency(plan.monthlyPrice, plan.currency)}
+                  <span className="text-sm font-normal text-text-muted">/mo</span>
+                </p>
+                {plan.additionalCost > 0 && (
+                  <p className="mt-1 text-xs text-text-muted">
+                    Includes {formatCurrency(plan.additionalCost, plan.currency)}{" "}
+                    {plan.additionalCostLabel || "additional cost"}
+                  </p>
+                )}
+              </div>
             </div>
 
             <div className="mt-4 flex flex-wrap gap-4 text-xs text-text-secondary">

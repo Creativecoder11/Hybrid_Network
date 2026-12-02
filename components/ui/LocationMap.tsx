@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-namespace */
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { MapPin, Layers, ExternalLink, Loader2 } from "lucide-react";
+import { MapPin, Layers, ExternalLink, Loader2, Scan } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 import { formatDateTime } from "@/lib/utils/format";
 
@@ -37,6 +37,9 @@ declare global {
       class LatLngBounds {
         extend(latLng: { lat: number; lng: number }): LatLngBounds;
       }
+      namespace event {
+        function addListenerOnce(instance: object, eventName: string, handler: () => void): { remove(): void };
+      }
       class InfoWindow {
         constructor(opts?: Record<string, unknown>);
         setContent(content: string | Element): void;
@@ -57,6 +60,7 @@ declare global {
         constructor(el: HTMLElement, opts?: Record<string, unknown>);
         setCenter(latLng: { lat: number; lng: number }): void;
         setZoom(zoom: number): void;
+        getZoom(): number | undefined;
         fitBounds(bounds: LatLngBounds, padding?: number | Record<string, number>): void;
         setMapTypeId(type: MapTypeId | string): void;
         setOptions(opts: Record<string, unknown>): void;
@@ -83,77 +87,86 @@ export type TrailPoint = {
 
 const HEIGHT = 420;
 
-// Dark theme map styling matching Hybrid Networks dark palette
+// Dark theme map styling matching Hybrid Networks dark palette. Land, water and
+// country borders are kept far enough apart to read at world zoom.
 const GOOGLE_MAPS_DARK_STYLE: google.maps.MapTypeStyle[] = [
-  { elementType: "geometry", stylers: [{ color: "#141A22" }] },
-  { elementType: "labels.text.stroke", stylers: [{ color: "#141A22" }] },
+  { elementType: "geometry", stylers: [{ color: "#1F2A37" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#111827" }] },
   { elementType: "labels.text.fill", stylers: [{ color: "#9CA3AF" }] },
-  {
-    featureType: "administrative.locality",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#E5E7EB" }],
-  },
-  {
-    featureType: "poi",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#9CA3AF" }],
-  },
-  {
-    featureType: "poi.park",
-    elementType: "geometry",
-    stylers: [{ color: "#122820" }],
-  },
-  {
-    featureType: "poi.park",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#34D399" }],
-  },
-  {
-    featureType: "road",
-    elementType: "geometry",
-    stylers: [{ color: "#232D3B" }],
-  },
-  {
-    featureType: "road",
-    elementType: "geometry.stroke",
-    stylers: [{ color: "#1A222C" }],
-  },
-  {
-    featureType: "road",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#9CA3AF" }],
-  },
-  {
-    featureType: "road.highway",
-    elementType: "geometry",
-    stylers: [{ color: "#2E3B4E" }],
-  },
-  {
-    featureType: "road.highway",
-    elementType: "geometry.stroke",
-    stylers: [{ color: "#1F2937" }],
-  },
-  {
-    featureType: "transit",
-    elementType: "geometry",
-    stylers: [{ color: "#1E293B" }],
-  },
-  {
-    featureType: "water",
-    elementType: "geometry",
-    stylers: [{ color: "#0B111A" }],
-  },
-  {
-    featureType: "water",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#60A5FA" }],
-  },
-  {
-    featureType: "water",
-    elementType: "labels.text.stroke",
-    stylers: [{ color: "#0B111A" }],
-  },
+  { featureType: "administrative.country", elementType: "geometry.stroke", stylers: [{ color: "#4B5563" }] },
+  { featureType: "administrative.province", elementType: "geometry.stroke", stylers: [{ color: "#374151" }] },
+  { featureType: "administrative.land_parcel", stylers: [{ visibility: "off" }] },
+  { featureType: "administrative.locality", elementType: "labels.text.fill", stylers: [{ color: "#D1D5DB" }] },
+  { featureType: "landscape.natural", elementType: "geometry", stylers: [{ color: "#1F2A37" }] },
+  { featureType: "poi", stylers: [{ visibility: "off" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#2B3646" }] },
+  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#1A222C" }] },
+  { featureType: "road", elementType: "labels", stylers: [{ visibility: "off" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#374357" }] },
+  { featureType: "transit", stylers: [{ visibility: "off" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#0A1220" }] },
+  { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#4B6A9B" }] },
+  { featureType: "water", elementType: "labels.text.stroke", stylers: [{ color: "#0A1220" }] },
 ];
+
+// Never zoom out past one world width, so the map has no grey bands or repeated continents.
+const MIN_ZOOM = 2;
+// Cap auto-fit zoom so terminals that sit close together still show their surroundings.
+const MAX_FIT_ZOOM = 12;
+const FIT_PADDING = { top: 64, right: 56, bottom: 40, left: 56 };
+
+function normalizeLng(lng: number): number {
+  return ((((lng + 180) % 360) + 360) % 360) - 180;
+}
+
+// Meridians that cross open ocean end to end, preferred as the world's edge so it never cuts
+// through a continent: the mid-Atlantic (Europe/Africa left, Americas right) and the Bering
+// Strait (classic Pacific-at-the-edge world map).
+const OCEAN_SEAMS = [-25, -169];
+// How far (in degrees of longitude) a preferred seam must stay from every plotted coordinate.
+const SEAM_CLEARANCE = 20;
+
+function lngDistance(a: number, b: number): number {
+  const d = Math.abs(normalizeLng(a) - normalizeLng(b));
+  return Math.min(d, 360 - d);
+}
+
+/**
+ * Keeps the whole viewport inside one copy of the world, so dragging never shows repeated
+ * continents and nothing past the poles. The world's edge (seam) goes on whichever ocean
+ * meridian stays furthest from the plotted coordinates; if both are too close to a terminal,
+ * it goes in the middle of the widest empty stretch of longitude. Either way the terminals
+ * stay together instead of being split across the edge.
+ *
+ * The span is just under 360°: Google treats an exact -180..180 restriction as "no limit".
+ */
+function worldRestriction(lngs: number[]) {
+  let seam = OCEAN_SEAMS[0];
+  if (lngs.length > 0) {
+    const sorted = [...new Set(lngs.map(normalizeLng))].sort((a, b) => a - b);
+    const clearance = (seamLng: number) => Math.min(...sorted.map((l) => lngDistance(l, seamLng)));
+    const best = OCEAN_SEAMS.map((lng) => ({ lng, clear: clearance(lng) })).sort((a, b) => b.clear - a.clear)[0];
+
+    if (best.clear >= SEAM_CLEARANCE) {
+      seam = best.lng;
+    } else {
+      let gapStart = sorted[sorted.length - 1];
+      let widest = sorted[0] + 360 - gapStart; // gap across the antimeridian
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const gap = sorted[i + 1] - sorted[i];
+        if (gap > widest) {
+          widest = gap;
+          gapStart = sorted[i];
+        }
+      }
+      seam = gapStart + widest / 2;
+    }
+  }
+  return {
+    latLngBounds: { north: 85, south: -85, west: normalizeLng(seam + 0.05), east: normalizeLng(seam - 0.05) },
+    strictBounds: true,
+  };
+}
 
 let googleMapsScriptPromise: Promise<void> | null = null;
 
@@ -210,6 +223,12 @@ export function LocationMap({
   const trailPolylineRef = useRef<google.maps.Polyline | null>(null);
   const trailMarkersRef = useRef<google.maps.Marker[]>([]);
   const infoWindowRef = useRef<google.maps.InfoWindow | null>(null);
+  // The coordinates the view was last fitted to. Re-fitting only when they change keeps the
+  // map from jumping back on every terminal click or 60-second refresh.
+  const lastFitKeyRef = useRef<string>("");
+  // Pending zoom-cap listener from the last fit. A fit that doesn't move the map never fires
+  // "idle", so it's removed before the next fit rather than left to snap a later manual zoom.
+  const zoomCapListenerRef = useRef<{ remove(): void } | null>(null);
 
   const [mapLoaded, setMapLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -246,7 +265,11 @@ export function LocationMap({
 
     const map = new google.maps.Map(containerRef.current, {
       center: initialCenter,
-      zoom: points.length === 1 ? 12 : 5,
+      zoom: points.length === 1 ? 12 : MIN_ZOOM,
+      minZoom: MIN_ZOOM,
+      restriction: worldRestriction([...points, ...trail].map((p) => p.longitude)),
+      // Lets the restricted minimum zoom match the box width exactly instead of rounding up.
+      isFractionalZoomEnabled: true,
       mapTypeId: mapType === "satellite" ? google.maps.MapTypeId.HYBRID : google.maps.MapTypeId.ROADMAP,
       styles: mapType === "dark" ? GOOGLE_MAPS_DARK_STYLE : undefined,
       disableDefaultUI: false,
@@ -299,6 +322,47 @@ export function LocationMap({
       mapInstanceRef.current.setOptions({ styles: GOOGLE_MAPS_DARK_STYLE });
     }
   }, [mapType]);
+
+  // With several terminals the view frames all of them; the selected terminal's history trail
+  // is drawn but doesn't widen the view. A single terminal frames itself plus its trail.
+  const fitCoords = useCallback((): { lat: number; lng: number }[] => {
+    const terminalCoords = points.map((p) => ({ lat: p.latitude, lng: p.longitude }));
+    if (points.length > 1) return terminalCoords;
+    return [...terminalCoords, ...trail.map((t) => ({ lat: t.latitude, lng: t.longitude }))];
+  }, [points, trail]);
+
+  const fitToView = useCallback(
+    (force = false) => {
+      const map = mapInstanceRef.current;
+      if (!map) return;
+      const coords = fitCoords();
+      if (coords.length === 0) return;
+
+      const key = coords.map((c) => `${c.lat.toFixed(3)},${c.lng.toFixed(3)}`).join("|");
+      if (!force && key === lastFitKeyRef.current) return;
+      lastFitKeyRef.current = key;
+      zoomCapListenerRef.current?.remove();
+      zoomCapListenerRef.current = null;
+      map.setOptions({ restriction: worldRestriction(coords.map((c) => c.lng)) });
+
+      const distinct = new Set(key.split("|"));
+      if (distinct.size === 1) {
+        map.setCenter(coords[0]);
+        map.setZoom(13);
+        return;
+      }
+
+      const bounds = new google.maps.LatLngBounds();
+      coords.forEach((c) => bounds.extend(c));
+      map.fitBounds(bounds, FIT_PADDING);
+      zoomCapListenerRef.current = google.maps.event.addListenerOnce(map, "idle", () => {
+        zoomCapListenerRef.current = null;
+        const zoom = map.getZoom();
+        if (zoom !== undefined && zoom > MAX_FIT_ZOOM) map.setZoom(MAX_FIT_ZOOM);
+      });
+    },
+    [fitCoords]
+  );
 
   const openInfoWindow = useCallback(
     (point: MapPoint, marker: google.maps.Marker) => {
@@ -406,9 +470,6 @@ export function LocationMap({
     trailMarkersRef.current.forEach((m) => m.setMap(null));
     trailMarkersRef.current = [];
 
-    const bounds = new google.maps.LatLngBounds();
-    let hasPoints = false;
-
     // Plot Points (Terminals)
     points.forEach((p) => {
       const isSelected = selectedId === p.id;
@@ -440,8 +501,6 @@ export function LocationMap({
       }
 
       markersRef.current.set(p.id, marker);
-      bounds.extend({ lat: p.latitude, lng: p.longitude });
-      hasPoints = true;
     });
 
     // Plot History Trail
@@ -475,21 +534,11 @@ export function LocationMap({
           },
         });
         trailMarkersRef.current.push(dotMarker);
-        bounds.extend({ lat: tp.latitude, lng: tp.longitude });
-        hasPoints = true;
       });
     }
 
-    // Auto fit bounds
-    if (hasPoints) {
-      if (points.length === 1 && trail.length === 0) {
-        map.setCenter({ lat: points[0].latitude, lng: points[0].longitude });
-        map.setZoom(13);
-      } else {
-        map.fitBounds(bounds, { top: 50, right: 50, bottom: 50, left: 50 });
-      }
-    }
-  }, [mapLoaded, points, trail, selectedId, onSelectPoint, openInfoWindow]);
+    fitToView();
+  }, [mapLoaded, points, trail, selectedId, onSelectPoint, openInfoWindow, fitToView]);
 
   if (points.length === 0 && trail.length === 0) {
     return (
@@ -572,6 +621,17 @@ export function LocationMap({
           <Layers className="size-3.5" />
           Satellite
         </button>
+        {points.length > 1 && (
+          <button
+            type="button"
+            onClick={() => fitToView(true)}
+            className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors hover:text-text-primary"
+            title="Show all terminals"
+          >
+            <Scan className="size-3.5" />
+            Fit All
+          </button>
+        )}
         <a
           href={googleMapsExternalUrl}
           target="_blank"

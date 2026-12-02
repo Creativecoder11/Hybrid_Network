@@ -96,6 +96,24 @@ export function PlanFormModal({ plan, onClose }: { plan: PlanFull | null; onClos
           <Field label="Currency">
             <Input name="currency" defaultValue={plan?.currency ?? "USD"} />
           </Field>
+          <Field label="Additional Cost">
+            <Input
+              name="additionalCost"
+              type="number"
+              step="0.01"
+              min={0}
+              placeholder="Blank = none"
+              defaultValue={plan?.additionalCost || undefined}
+            />
+          </Field>
+          <Field label="Additional Cost Description">
+            <Input
+              name="additionalCostLabel"
+              maxLength={80}
+              placeholder="e.g. TAC fee"
+              defaultValue={plan?.additionalCostLabel}
+            />
+          </Field>
           <Field label="Data Allowance (GB)">
             <Input
               name="dataAllowanceGB"

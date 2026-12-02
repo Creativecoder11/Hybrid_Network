@@ -26,6 +26,7 @@ import type {
   UsageHistoryRow,
 } from "@/lib/types/admin";
 import type { TicketRow } from "@/lib/types/support";
+import { planMonthlyTotal } from "@/lib/plans/pricing";
 
 export const metadata: Metadata = {
   title: "Customer Detail | Hybrid Networks Admin",
@@ -137,7 +138,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
         accountNumber: accountLabel(s.customerAccount),
         planName: (s.plan as unknown as { name: string } | null)?.name ?? "Unknown plan",
         planProvider: (s.plan as unknown as { provider: string } | null)?.provider ?? "",
-        monthlyPrice: (s.plan as unknown as { monthlyPrice: number } | null)?.monthlyPrice ?? 0,
+        monthlyPrice: planMonthlyTotal((s.plan as unknown as { monthlyPrice: number; additionalCost?: number } | null) ?? {}),
         currency: (s.plan as unknown as { currency: string } | null)?.currency ?? "USD",
         status: s.status,
         startDate: (s.startDate as Date | undefined)?.toISOString() ?? "",
@@ -226,7 +227,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
     id: p._id.toString(),
     name: p.name,
     provider: p.provider,
-    monthlyPrice: p.monthlyPrice,
+    monthlyPrice: planMonthlyTotal(p),
     currency: p.currency,
     sharedRatio: p.sharedRatio ?? "",
     speedMbps: p.speedMbps ?? null,

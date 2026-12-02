@@ -14,6 +14,7 @@ import { DeleteConfirmModal } from "@/components/ui/DeleteConfirmModal";
 import { togglePlanActiveAction, deletePlanAction } from "@/lib/actions/plans";
 import { formatCurrency, formatNumber } from "@/lib/utils/format";
 import type { PlanFull } from "@/lib/types/plan";
+import { planMonthlyTotal } from "@/lib/plans/pricing";
 
 export function PlansPageClient({ plans, canDelete }: { plans: PlanFull[]; canDelete: boolean }) {
   const router = useRouter();
@@ -97,6 +98,13 @@ export function PlansPageClient({ plans, canDelete }: { plans: PlanFull[]; canDe
                   {formatCurrency(plan.monthlyPrice, plan.currency)}
                   <span className="text-sm font-normal text-text-muted">/mo</span>
                 </p>
+                {plan.additionalCost > 0 && (
+                  <p className="mt-1 text-xs text-text-muted">
+                    + {formatCurrency(plan.additionalCost, plan.currency)}{" "}
+                    {plan.additionalCostLabel || "additional cost"} · Total{" "}
+                    {formatCurrency(planMonthlyTotal(plan), plan.currency)}/mo
+                  </p>
+                )}
 
                 <div className="mt-4 flex-1 space-y-1.5 text-xs text-text-secondary">
                   <p>Data: {plan.dataAllowanceGB ? `${plan.dataAllowanceGB} GB` : "Unlimited"}</p>

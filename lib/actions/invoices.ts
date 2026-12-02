@@ -23,6 +23,7 @@ import { invoiceReminderEmailHtml } from "@/emails/templates";
 import { formatCurrency, formatDate } from "@/lib/utils/format";
 import { createInvoiceSchema, markPaidSchema, updateInvoiceSchema } from "@/lib/validations/invoice";
 import type { ActionState } from "@/lib/actions/customers";
+import { planMonthlyTotal } from "@/lib/plans/pricing";
 
 function str(formData: FormData, key: string): string {
   return String(formData.get(key) ?? "").trim();
@@ -92,23 +93,49 @@ export async function createInvoiceAction(
 
   const usage = await UsageRecord.findOne({ customerAccount: account._id, periodMonth: parsed.data.periodMonth });
 
+  const additionalCost = plan.additionalCost ?? 0;
+  const additionalCostLabel = plan.additionalCostLabel || "Additional Cost";
+  const planTotal = planMonthlyTotal(plan);
+
   const { lineItems, subtotal } =
     parsed.data.amount !== undefined
       ? {
-          lineItems: [
-            {
-              description: `${plan.name} — Monthly Subscription`,
-              quantity: 1,
-              unit: "month",
-              unitPrice: parsed.data.amount,
-              amount: parsed.data.amount,
-            },
-          ],
+          // The amount is pre-filled with base price + additional cost. When the admin
+          // kept it unchanged, show the two as separate lines on the invoice.
+          lineItems:
+            additionalCost > 0 && parsed.data.amount === planTotal
+              ? [
+                  {
+                    description: `${plan.name} — Monthly Subscription`,
+                    quantity: 1,
+                    unit: "month",
+                    unitPrice: plan.monthlyPrice,
+                    amount: plan.monthlyPrice,
+                  },
+                  {
+                    description: additionalCostLabel,
+                    quantity: 1,
+                    unit: "month",
+                    unitPrice: additionalCost,
+                    amount: additionalCost,
+                  },
+                ]
+              : [
+                  {
+                    description: `${plan.name} — Monthly Subscription`,
+                    quantity: 1,
+                    unit: "month",
+                    unitPrice: parsed.data.amount,
+                    amount: parsed.data.amount,
+                  },
+                ],
           subtotal: parsed.data.amount,
         }
       : computeInvoiceLineItems({
           planName: plan.name,
           monthlyPrice: plan.monthlyPrice,
+          additionalCost,
+          additionalCostLabel,
           dataAllowanceGB: plan.dataAllowanceGB ?? null,
           voiceMinutes: plan.voiceMinutes ?? null,
           overageRatePerGB: plan.overageRatePerGB ?? 0,

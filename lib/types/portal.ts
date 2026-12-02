@@ -14,7 +14,10 @@ export type PortalAccountOption = {
 export type PortalPlanInfo = {
   planName: string;
   provider: string;
+  /** Total billed each month: base price + additionalCost. */
   monthlyPrice: number;
+  additionalCost: number;
+  additionalCostLabel: string;
   currency: string;
   dataAllowanceGB: number | null;
   voiceMinutes: number | null;

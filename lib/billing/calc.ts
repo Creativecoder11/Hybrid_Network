@@ -13,6 +13,8 @@ export type LineItem = {
 export function computeInvoiceLineItems(params: {
   planName: string;
   monthlyPrice: number;
+  additionalCost?: number;
+  additionalCostLabel?: string;
   dataAllowanceGB: number | null;
   voiceMinutes: number | null;
   overageRatePerGB: number;
@@ -30,6 +32,16 @@ export function computeInvoiceLineItems(params: {
       amount: params.monthlyPrice,
     },
   ];
+
+  if (params.additionalCost && params.additionalCost > 0) {
+    lineItems.push({
+      description: params.additionalCostLabel || "Additional Cost",
+      quantity: 1,
+      unit: "month",
+      unitPrice: params.additionalCost,
+      amount: params.additionalCost,
+    });
+  }
 
   if (params.dataAllowanceGB !== null) {
     const usedGB = params.usedDataBytes / GB;

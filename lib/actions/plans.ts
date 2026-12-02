@@ -33,6 +33,8 @@ export async function savePlanAction(
     planType: str(formData, "planType") || "DATA",
     monthlyPrice: str(formData, "monthlyPrice"),
     currency: str(formData, "currency") || "USD",
+    additionalCost: str(formData, "additionalCost") || "0",
+    additionalCostLabel: str(formData, "additionalCostLabel"),
     dataAllowanceGB: str(formData, "dataAllowanceGB") || null,
     voiceMinutes: str(formData, "voiceMinutes") || null,
     smsCount: str(formData, "smsCount") || null,

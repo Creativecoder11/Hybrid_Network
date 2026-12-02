@@ -14,6 +14,7 @@ import type {
   PortalServiceLinePlan,
   PortalUsageInfo,
 } from "@/lib/types/portal";
+import { planMonthlyTotal } from "@/lib/plans/pricing";
 
 // Account-scoped portal data. Callers pass the account from a PortalContext,
 // which has already been authorized for the logged-in user.
@@ -50,6 +51,8 @@ export async function getActivePlanInfo(accountId: string): Promise<PortalPlanIn
     name: string;
     provider: string;
     monthlyPrice: number;
+    additionalCost?: number | null;
+    additionalCostLabel?: string | null;
     currency: string;
     dataAllowanceGB: number | null;
     voiceMinutes: number | null;
@@ -62,7 +65,9 @@ export async function getActivePlanInfo(accountId: string): Promise<PortalPlanIn
   return {
     planName: plan.name,
     provider: plan.provider,
-    monthlyPrice: plan.monthlyPrice,
+    monthlyPrice: planMonthlyTotal(plan),
+    additionalCost: plan.additionalCost ?? 0,
+    additionalCostLabel: plan.additionalCostLabel ?? "",
     currency: plan.currency,
     dataAllowanceGB: plan.dataAllowanceGB ?? null,
     voiceMinutes: plan.voiceMinutes ?? null,

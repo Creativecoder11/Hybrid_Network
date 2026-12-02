@@ -10,6 +10,7 @@ import { getCurrentUser } from "@/lib/auth/dal";
 import { CustomersPageClient } from "@/components/admin/CustomersPageClient";
 import { toCustomerRow, escapeRegex } from "@/lib/admin/customerRows";
 import type { CustomerRow, PlanOption } from "@/lib/types/admin";
+import { planMonthlyTotal } from "@/lib/plans/pricing";
 
 export const metadata: Metadata = {
   title: "Customers | Hybrid Networks Admin",
@@ -139,7 +140,7 @@ export default async function CustomersPage({
     id: p._id.toString(),
     name: p.name,
     provider: p.provider,
-    monthlyPrice: p.monthlyPrice,
+    monthlyPrice: planMonthlyTotal(p),
     currency: p.currency,
     sharedRatio: p.sharedRatio ?? "",
     speedMbps: p.speedMbps ?? null,

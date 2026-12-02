@@ -10,6 +10,7 @@ import { runDueRecurringInvoicesSafely } from "@/lib/billing/recurring";
 import { getBillingStats, buildPlanSpecLabel } from "@/lib/billing/billingStats";
 import { BillingPageClient } from "@/components/admin/BillingPageClient";
 import type { BillableCustomerOption, InvoiceListRow, TrashedInvoiceRow } from "@/lib/types/billing";
+import { planMonthlyTotal } from "@/lib/plans/pricing";
 
 const GB = 1_000_000_000;
 
@@ -154,6 +155,7 @@ export default async function BillingPage({
         name: string;
         provider: string;
         monthlyPrice: number;
+        additionalCost?: number | null;
         currency: string;
         speedMbps?: number | null;
         sharedRatio?: string | null;
@@ -169,7 +171,8 @@ export default async function BillingPage({
         planName: plan.name,
         planProvider: plan.provider,
         planSpecLabel: buildPlanSpecLabel(plan),
-        planMonthlyPrice: plan.monthlyPrice,
+        // What gets billed each month: base price plus the plan's additional cost.
+        planMonthlyPrice: planMonthlyTotal(plan),
         planCurrency: plan.currency ?? "USD",
       };
     });

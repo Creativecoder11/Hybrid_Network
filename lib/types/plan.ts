@@ -5,6 +5,8 @@ export type PlanFull = {
   planType: "DATA" | "VOICE" | "HYBRID";
   monthlyPrice: number;
   currency: string;
+  additionalCost: number;
+  additionalCostLabel: string;
   dataAllowanceGB: number | null;
   voiceMinutes: number | null;
   smsCount: number | null;
