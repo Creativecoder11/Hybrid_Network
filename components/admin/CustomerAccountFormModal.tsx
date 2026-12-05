@@ -10,6 +10,16 @@ import { Button } from "@/components/ui/Button";
 import { saveCustomerAccountAction } from "@/lib/actions/accounts";
 import { listSelectableTerminalsAction, type SelectableTerminalOption } from "@/lib/actions/terminals";
 import { formatCurrency } from "@/lib/utils/format";
+import { useActivePlanOptions } from "@/lib/hooks/useActivePlanOptions";
+import {
+  LinkedTerminalsPicker,
+  addToList,
+  removeFromList,
+  splitList,
+  terminalKit,
+  terminalVessel,
+  kitsOnVessel,
+} from "@/components/admin/LinkedTerminalsPicker";
 import type { ActionState } from "@/lib/actions/customers";
 import type { CustomerAccountRow, PlanOption } from "@/lib/types/admin";
 
@@ -40,7 +50,7 @@ export function CustomerAccountFormModal({
   const [name, setName] = useState(account?.name ?? "");
   const [terminals, setTerminals] = useState<SelectableTerminalOption[]>([]);
   const [loadingTerminals, setLoadingTerminals] = useState(true);
-  const [selectedTerminalId, setSelectedTerminalId] = useState("");
+  const activePlans = useActivePlanOptions(plans);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,32 +64,20 @@ export function CustomerAccountFormModal({
     };
   }, []);
 
-  function handleSelectTerminal(terminalId: string) {
-    setSelectedTerminalId(terminalId);
-    if (!terminalId) return;
-    const term = terminals.find((t) => t.id === terminalId);
-    if (!term) return;
-    if (term.vesselId) {
-      setStarlinkVesselIds((prev) => {
-        const lines = prev.split("\n").map((s) => s.trim()).filter(Boolean);
-        if (!lines.includes(term.vesselId)) lines.push(term.vesselId);
-        return lines.join("\n");
-      });
-    }
-    if (term.serialNumber || term.iccid) {
-      const kit = term.serialNumber || term.iccid;
-      setIccids((prev) => {
-        const lines = prev.split("\n").map((s) => s.trim()).filter(Boolean);
-        if (!lines.includes(kit)) lines.push(kit);
-        return lines.join("\n");
-      });
-    }
-    if (!name && term.displayName) {
-      setName(term.displayName);
-    }
+  function handleAddTerminal(term: SelectableTerminalOption) {
+    const vessel = terminalVessel(term);
+    if (vessel) setStarlinkVesselIds((prev) => addToList(prev, vessel));
+    const kit = terminalKit(term);
+    if (kit) setIccids((prev) => addToList(prev, kit));
+    if (!name && term.displayName) setName(term.displayName);
   }
 
-  const selectedTerminal = terminals.find((t) => t.id === selectedTerminalId) ?? null;
+  function handleRemoveTerminal(vesselId: string) {
+    setStarlinkVesselIds((prev) => removeFromList(prev, [vesselId]));
+    // One vessel can carry several terminals: drop every one of their kits.
+    const kits = kitsOnVessel(terminals, vesselId);
+    if (kits.length > 0) setIccids((prev) => removeFromList(prev, kits));
+  }
 
   useEffect(() => {
     if (state?.success) onClose();
@@ -129,7 +127,7 @@ export function CustomerAccountFormModal({
           <Field label="Service Plan">
             <Select name="planId" defaultValue={account?.planId ?? ""}>
               <option value="">-- No plan --</option>
-              {plans.map((p) => (
+              {activePlans.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({formatCurrency(p.monthlyPrice, p.currency)}/mo)
                 </option>
@@ -145,47 +143,22 @@ export function CustomerAccountFormModal({
           <p className="mb-2 mt-2 text-xs font-bold uppercase tracking-wider text-accent-green">Starlink / Terminal Linkage</p>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <Field label="Select Terminal to Link (Starlink Kit / Vessel)">
-                <Select
-                  value={selectedTerminalId}
-                  onChange={(e) => handleSelectTerminal(e.target.value)}
-                  disabled={loadingTerminals}
-                >
-                  <option value="">
-                    {loadingTerminals ? "-- Loading terminals from Starlink... --" : "-- Select a Terminal --"}
-                  </option>
-                  {terminals.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.displayName} — Kit: {t.serialNumber}
-                      {t.serviceLineNumber ? ` (${t.serviceLineNumber})` : ""} · {t.onlineStatus}
-                      {t.assignedCustomerName ? ` [Assigned: ${t.assignedCustomerName}]` : " [Available]"}
-                    </option>
-                  ))}
-                </Select>
+              <Field label="Linked Terminals">
+                <LinkedTerminalsPicker
+                  terminals={terminals}
+                  loading={loadingTerminals}
+                  vesselIds={splitList(starlinkVesselIds)}
+                  kits={splitList(iccids)}
+                  onAdd={handleAddTerminal}
+                  onRemove={handleRemoveTerminal}
+                />
               </Field>
             </div>
-
-            {selectedTerminal && (
-              <div className="sm:col-span-2 rounded-xl border border-accent-green/30 bg-accent-green/10 p-3 text-xs space-y-1">
-                <div className="flex items-center justify-between font-semibold text-accent-green">
-                  <span>Selected Terminal: {selectedTerminal.displayName}</span>
-                  <span className="font-mono text-[11px] uppercase">{selectedTerminal.onlineStatus}</span>
-                </div>
-                <p className="text-text-secondary">
-                  Kit Serial: <strong className="font-mono text-text-primary">{selectedTerminal.serialNumber}</strong>
-                  {selectedTerminal.hardwareId ? <> · Dish: <span className="font-mono text-text-primary">{selectedTerminal.hardwareId}</span></> : null}
-                  {selectedTerminal.serviceLineNumber ? <> · Line: <span className="font-mono text-text-primary">{selectedTerminal.serviceLineNumber}</span></> : null}
-                </p>
-                <p className="text-text-muted truncate">
-                  Vessel UUID: <span className="font-mono text-accent-blue">{selectedTerminal.vesselId}</span>
-                </p>
-              </div>
-            )}
 
             <div className="sm:col-span-2">
               <Field
                 label="Starlink Vessel ID(s)"
-                hint="From Starlink/SLASH (e.g. 019ff593-6557-785c-ac33-36d11b7f301c). Auto-appended when selecting a terminal above, or enter manually."
+                hint="From Starlink/SLASH (e.g. 019ff593-6557-785c-ac33-36d11b7f301c). Added for each terminal above, or paste several, one per line."
               >
                 <Textarea
                   name="starlinkVesselIds"

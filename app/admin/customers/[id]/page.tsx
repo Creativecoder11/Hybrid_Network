@@ -26,6 +26,7 @@ import type {
   UsageHistoryRow,
 } from "@/lib/types/admin";
 import type { TicketRow } from "@/lib/types/support";
+import { toPlanOption } from "@/lib/plans/options";
 import { planMonthlyTotal } from "@/lib/plans/pricing";
 
 export const metadata: Metadata = {
@@ -128,7 +129,8 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
       accountNumbers: accounts.map((a) => a.accountNumber),
       plan: firstPlan ? { planId: firstPlan._id.toString(), planName: firstPlan.name, staticIp: firstAccountSub?.staticIp ?? "" } : null,
       usage: usageRecords.find((u) => u.periodMonth === currentPeriod) ?? null,
-      starlinkVesselId: accounts[0]?.starlinkVesselIds?.[0] || null,
+      starlinkVesselIds: accounts[0]?.starlinkVesselIds ?? [],
+      iccids: accounts[0]?.iccids ?? [],
     }),
     mustChangePassword: Boolean(customer.mustChangePassword),
     tempPasswordExpiresAt: customer.tempPasswordExpiresAt ? (customer.tempPasswordExpiresAt as Date).toISOString() : null,
@@ -223,15 +225,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
     };
   });
 
-  const plans: PlanOption[] = allPlans.map((p) => ({
-    id: p._id.toString(),
-    name: p.name,
-    provider: p.provider,
-    monthlyPrice: planMonthlyTotal(p),
-    currency: p.currency,
-    sharedRatio: p.sharedRatio ?? "",
-    speedMbps: p.speedMbps ?? null,
-  }));
+  const plans: PlanOption[] = allPlans.map(toPlanOption);
 
   return (
     <CustomerDetailClient

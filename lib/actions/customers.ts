@@ -68,6 +68,15 @@ function buildNetworkFromForm(formData: FormData) {
   };
 }
 
+/**
+ * Vessel IDs for the first account: the multi-value "starlinkVesselIds" field, or the legacy
+ * single "starlinkVesselId" field from older forms.
+ */
+function vesselIdsFromForm(formData: FormData): string[] {
+  const list = parseList(str(formData, "starlinkVesselIds"));
+  return list.length > 0 ? list : parseList(str(formData, "starlinkVesselId"));
+}
+
 function profileFields(formData: FormData) {
   return {
     name: str(formData, "name"),
@@ -97,7 +106,7 @@ export async function createCustomerAction(
   const parsed = createCustomerSchema.safeParse({
     ...profileFields(formData),
     accountNumbers: parseList(str(formData, "accountNumbers")),
-    starlinkVesselId: str(formData, "starlinkVesselId"),
+    starlinkVesselIds: vesselIdsFromForm(formData),
     planId: str(formData, "planId"),
     staticIp: str(formData, "staticIp"),
     trackingEnabled: formData.get("trackingEnabled") !== "false",
@@ -106,6 +115,8 @@ export async function createCustomerAction(
     return { error: parsed.error.issues[0]?.message ?? "Please check the form and try again." };
   }
   const data = parsed.data;
+  // Kit serials / ICCIDs of every linked terminal (the form's ICCID field is a list).
+  const iccids = parseList(data.iccid);
 
   await connectDB();
 
@@ -121,9 +132,9 @@ export async function createCustomerAction(
     const taken = await CustomerAccount.findOne({ accountNumberNormalized: { $in: normalizedNumbers } }).select("accountNumber").lean();
     if (taken) return { error: `Customer Account number ${taken.accountNumber} is already in use.` };
   }
-  if (data.starlinkVesselId) {
-    if (data.accountNumbers.length === 0) return { error: "Add a Customer Account number to link the Starlink vessel to." };
-    const vesselError = await validateVesselIds([data.starlinkVesselId]);
+  if (data.starlinkVesselIds.length > 0) {
+    if (data.accountNumbers.length === 0) return { error: "Add a Customer Account number to link the Starlink vessels to." };
+    const vesselError = await validateVesselIds(data.starlinkVesselIds);
     if (vesselError) return { error: vesselError };
   }
 
@@ -142,7 +153,7 @@ export async function createCustomerAction(
     contactPerson: data.contactPerson,
     nidTradeLicense: data.nidTradeLicense,
     cardName: data.cardName,
-    iccid: data.iccid,
+    iccid: iccids.join(", "),
     imei: data.imei,
     service: data.service,
     vendor: data.vendor,
@@ -158,8 +169,8 @@ export async function createCustomerAction(
       customer: customer._id,
       accountNumber: data.accountNumbers[i],
       status: "ACTIVE",
-      starlinkVesselIds: i === 0 && data.starlinkVesselId ? [data.starlinkVesselId] : [],
-      iccids: i === 0 && data.iccid ? [data.iccid] : [],
+      starlinkVesselIds: i === 0 ? data.starlinkVesselIds : [],
+      iccids: i === 0 ? iccids : [],
       cardName: i === 0 ? data.cardName : "",
       createdBy: admin.id,
     });
@@ -180,7 +191,7 @@ export async function createCustomerAction(
       plan: data.planId,
       status: "ACTIVE",
       staticIp: data.staticIp,
-      terminalIds: data.iccid ? [data.iccid] : [],
+      terminalIds: iccids,
     });
   }
 
@@ -235,7 +246,7 @@ export async function updateCustomerAction(
   if (!mongoose.isValidObjectId(id)) return { error: "Missing customer id." };
 
   const rawAccountNumbers = parseList(str(formData, "accountNumbers"));
-  const starlinkVesselId = str(formData, "starlinkVesselId");
+  const starlinkVesselIds = vesselIdsFromForm(formData);
   const planId = str(formData, "planId");
   const staticIp = str(formData, "staticIp");
 
@@ -244,7 +255,7 @@ export async function updateCustomerAction(
     ...profileFields(formData),
     status: (str(formData, "status") || undefined) as "ACTIVE" | "SUSPENDED" | "INVITED" | undefined,
     accountNumbers: rawAccountNumbers,
-    starlinkVesselId,
+    starlinkVesselIds,
     planId,
     staticIp,
     trackingEnabled: formData.has("trackingEnabled") ? formData.get("trackingEnabled") !== "false" : undefined,
@@ -253,6 +264,9 @@ export async function updateCustomerAction(
     return { error: parsed.error.issues[0]?.message ?? "Please check the form and try again." };
   }
   const data = parsed.data;
+  // Kit serials / ICCIDs of every linked terminal. The form loads the account's full list,
+  // so saving it back keeps every existing entry the admin didn't remove.
+  const iccids = parseList(data.iccid);
 
   await connectDB();
   const customer = await User.findOne({ _id: id, ...CUSTOMER_PROFILE_FILTER }).select("+passwordHash");
@@ -277,16 +291,17 @@ export async function updateCustomerAction(
     if (taken) return { error: `Customer Account number ${taken.accountNumber} is already in use by another customer.` };
   }
 
-  // The vessel is synced onto the customer's first account below, so that
+  // The vessels are synced onto the customer's first account below, so that
   // account must not count as a clash — otherwise every save of an unchanged
-  // vessel fails with "already linked".
-  if (data.starlinkVesselId) {
+  // vessel fails with "already linked". Only newly added vessels are checked.
+  if (data.starlinkVesselIds.length > 0) {
     const primary = await CustomerAccount.findOne({ customer: customer._id })
       .sort({ createdAt: 1 })
       .select("starlinkVesselIds")
       .lean();
-    if (!primary?.starlinkVesselIds?.includes(data.starlinkVesselId)) {
-      const vesselError = await validateVesselIds([data.starlinkVesselId], primary?._id.toString());
+    const added = data.starlinkVesselIds.filter((v) => !primary?.starlinkVesselIds?.includes(v));
+    if (added.length > 0) {
+      const vesselError = await validateVesselIds(added, primary?._id.toString());
       if (vesselError) return { error: vesselError };
     }
   }
@@ -302,11 +317,11 @@ export async function updateCustomerAction(
   customer.contactPerson = data.contactPerson ?? customer.contactPerson;
   customer.nidTradeLicense = data.nidTradeLicense ?? customer.nidTradeLicense;
   customer.cardName = data.cardName ?? customer.cardName;
-  customer.iccid = data.iccid ?? customer.iccid;
+  customer.iccid = iccids.join(", ");
   customer.imei = data.imei ?? customer.imei;
   customer.service = data.service ?? customer.service;
   customer.vendor = data.vendor ?? customer.vendor;
-  customer.starlinkVesselId = data.starlinkVesselId ?? customer.starlinkVesselId;
+  customer.starlinkVesselId = data.starlinkVesselIds[0] ?? customer.starlinkVesselId;
   const trackingBefore = customer.trackingEnabled !== false;
   if (data.trackingEnabled !== undefined) {
     customer.trackingEnabled = data.trackingEnabled;
@@ -350,8 +365,8 @@ export async function updateCustomerAction(
       if (existingAccounts[i]) {
         existingAccounts[i].accountNumber = accNum;
         if (i === 0) {
-          existingAccounts[0].starlinkVesselIds = data.starlinkVesselId ? [data.starlinkVesselId] : [];
-          if (data.iccid) existingAccounts[0].iccids = [data.iccid];
+          existingAccounts[0].starlinkVesselIds = data.starlinkVesselIds;
+          existingAccounts[0].iccids = iccids;
           if (data.cardName) existingAccounts[0].cardName = data.cardName;
         }
         await existingAccounts[i].save();
@@ -360,8 +375,8 @@ export async function updateCustomerAction(
           customer: customer._id,
           accountNumber: accNum,
           status: "ACTIVE",
-          starlinkVesselIds: i === 0 && data.starlinkVesselId ? [data.starlinkVesselId] : [],
-          iccids: i === 0 && data.iccid ? [data.iccid] : [],
+          starlinkVesselIds: i === 0 ? data.starlinkVesselIds : [],
+          iccids: i === 0 ? iccids : [],
           cardName: i === 0 ? data.cardName : "",
           createdBy: admin.id,
         });
@@ -393,10 +408,8 @@ export async function updateCustomerAction(
       }
     }
   } else if (existingAccounts.length > 0) {
-    if (data.starlinkVesselId !== undefined) {
-      existingAccounts[0].starlinkVesselIds = data.starlinkVesselId ? [data.starlinkVesselId] : [];
-    }
-    if (data.iccid) existingAccounts[0].iccids = [data.iccid];
+    existingAccounts[0].starlinkVesselIds = data.starlinkVesselIds;
+    existingAccounts[0].iccids = iccids;
     if (data.cardName) existingAccounts[0].cardName = data.cardName;
     await existingAccounts[0].save();
   }
@@ -423,7 +436,7 @@ export async function updateCustomerAction(
           activeSub.plan = data.planId as unknown as typeof activeSub.plan;
         }
         activeSub.staticIp = data.staticIp ?? "";
-        if (data.iccid) activeSub.terminalIds = [data.iccid];
+        activeSub.terminalIds = iccids;
         await activeSub.save();
       } else {
         await Subscription.create({
@@ -432,12 +445,12 @@ export async function updateCustomerAction(
           plan: data.planId,
           status: "ACTIVE",
           staticIp: data.staticIp ?? "",
-          terminalIds: data.iccid ? [data.iccid] : [],
+          terminalIds: iccids,
         });
       }
     } else if (activeSub) {
       activeSub.staticIp = data.staticIp ?? "";
-      if (data.iccid) activeSub.terminalIds = [data.iccid];
+      activeSub.terminalIds = iccids;
       await activeSub.save();
     }
   }

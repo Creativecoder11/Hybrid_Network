@@ -27,7 +27,7 @@ export function PortalAlertsClient({ alerts }: { alerts: EnrichedAlert[] }) {
         <EmptyState icon={AlertTriangle} title="No alerts" description="No alert episodes recorded for your devices." />
       ) : (
         <TableContainer>
-          <Table>
+          <Table className="min-w-full">
             <THead>
               <TR>
                 <TH>Device</TH>
@@ -40,10 +40,12 @@ export function PortalAlertsClient({ alerts }: { alerts: EnrichedAlert[] }) {
             </THead>
             <TBody>
               {alerts.map((a) => (
-                <TR key={a.id}>
+                <TR key={a.id} className="align-top">
                   <TD className="font-medium text-text-primary">{a.terminalLabel ?? "Unknown device"}</TD>
                   <TD>{a.alertName}</TD>
-                  <TD className="max-w-xs truncate">{a.description || "—"}</TD>
+                  <TD className="whitespace-normal">
+                    <p className="min-w-[280px] max-w-xl break-words">{a.description || "—"}</p>
+                  </TD>
                   <TD>{a.firstSeen ? formatDateTime(a.firstSeen) : "—"}</TD>
                   <TD>{a.lastSeen ? formatDateTime(a.lastSeen) : "—"}</TD>
                   <TD><Badge tone={a.active ? "red" : "neutral"}>{a.active ? "Active" : "Resolved"}</Badge></TD>

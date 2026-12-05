@@ -14,6 +14,16 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { createCustomerAction, updateCustomerAction, type ActionState } from "@/lib/actions/customers";
 import { listSelectableTerminalsAction, type SelectableTerminalOption } from "@/lib/actions/terminals";
 import { formatCurrency } from "@/lib/utils/format";
+import { useActivePlanOptions } from "@/lib/hooks/useActivePlanOptions";
+import {
+  LinkedTerminalsPicker,
+  addToList,
+  removeFromList,
+  splitList,
+  terminalKit,
+  terminalVessel,
+  kitsOnVessel,
+} from "@/components/admin/LinkedTerminalsPicker";
 import type { CustomerRow, PlanOption } from "@/lib/types/admin";
 
 function SectionLabel({ children }: { children: ReactNode }) {
@@ -56,13 +66,19 @@ export function CustomerFormModal({
   const [status, setStatus] = useState<"ACTIVE" | "SUSPENDED" | "INVITED">(customer?.status ?? "ACTIVE");
   const [planId, setPlanId] = useState(customer?.planId ?? "");
   const [trackingEnabled, setTrackingEnabled] = useState(customer?.trackingEnabled !== false);
-  const [starlinkVesselId, setStarlinkVesselId] = useState(customer?.starlinkVesselId ?? "");
-  const [iccid, setIccid] = useState(customer?.iccid ?? "");
+  // Every vessel and kit serial / ICCID on the first account, one per line. Editing starts
+  // from the full saved lists, so saving never drops a terminal the admin didn't remove.
+  const [vesselIdsText, setVesselIdsText] = useState(
+    (customer?.starlinkVesselIds?.length ? customer.starlinkVesselIds : splitList(customer?.starlinkVesselId ?? "")).join("\n")
+  );
+  const [iccidsText, setIccidsText] = useState(
+    (customer?.iccids?.length ? customer.iccids : splitList(customer?.iccid ?? "")).join("\n")
+  );
   const [imei, setImei] = useState(customer?.imei ?? "");
   const [vendor, setVendor] = useState(customer?.vendor ?? "");
   const [terminals, setTerminals] = useState<SelectableTerminalOption[]>([]);
   const [loadingTerminals, setLoadingTerminals] = useState(true);
-  const [selectedTerminalId, setSelectedTerminalId] = useState<string>("");
+  const activePlans = useActivePlanOptions(plans);
 
   const errorRef = useRef<HTMLDivElement>(null);
 
@@ -72,35 +88,28 @@ export function CustomerFormModal({
       if (cancelled) return;
       setTerminals(list);
       setLoadingTerminals(false);
-      if (customer?.iccid) {
-        const byKit = list.find((t) => t.serialNumber === customer.iccid || t.iccid === customer.iccid);
-        if (byKit) {
-          setSelectedTerminalId(byKit.id);
-          return;
-        }
-      }
-      if (customer?.starlinkVesselId) {
-        const byVessel = list.find((t) => t.vesselId === customer.starlinkVesselId);
-        if (byVessel) setSelectedTerminalId(byVessel.id);
-      }
     });
     return () => {
       cancelled = true;
     };
-  }, [customer]);
+  }, []);
 
-  function handleSelectTerminal(terminalId: string) {
-    setSelectedTerminalId(terminalId);
-    if (!terminalId) return;
-    const term = terminals.find((t) => t.id === terminalId);
-    if (!term) return;
-    if (term.vesselId) setStarlinkVesselId(term.vesselId);
-    if (term.serialNumber || term.iccid) setIccid(term.serialNumber || term.iccid);
-    if (term.hardwareId || term.imei) setImei(term.hardwareId || term.imei);
-    if (term.vendor) setVendor(term.vendor);
+  function handleAddTerminal(term: SelectableTerminalOption) {
+    const vessel = terminalVessel(term);
+    if (vessel) setVesselIdsText((prev) => addToList(prev, vessel));
+    const kit = terminalKit(term);
+    if (kit) setIccidsText((prev) => addToList(prev, kit));
+    // IMEI and Vendor are single profile fields: fill them from the first terminal only.
+    if (!imei && (term.hardwareId || term.imei)) setImei(term.hardwareId || term.imei);
+    if (!vendor && term.vendor) setVendor(term.vendor);
   }
 
-  const selectedTerminal = terminals.find((t) => t.id === selectedTerminalId) ?? null;
+  function handleRemoveTerminal(vesselId: string) {
+    setVesselIdsText((prev) => removeFromList(prev, [vesselId]));
+    // One vessel can carry several terminals: drop every one of their kits.
+    const kits = kitsOnVessel(terminals, vesselId);
+    if (kits.length > 0) setIccidsText((prev) => removeFromList(prev, kits));
+  }
 
   useEffect(() => {
     if (state?.success && mode === "edit") {
@@ -289,13 +298,18 @@ export function CustomerFormModal({
           <Field label="Card Name">
             <Input name="cardName" defaultValue={customer?.cardName} placeholder="e.g. NI-APAC_SUPPORT" />
           </Field>
-          <Field label="ICCID">
-            <Input
+          <Field label="ICCID / Kit Serials">
+            <Textarea
               name="iccid"
-              value={iccid}
-              onChange={(e) => setIccid(e.target.value)}
+              rows={2}
+              value={iccidsText}
+              onChange={(e) => setIccidsText(e.target.value)}
               placeholder="e.g. KITP00279271"
+              className="font-mono text-xs"
             />
+            <p className="mt-1 text-[11px] text-text-muted">
+              One per line or comma-separated. Filled in for each terminal you add below.
+            </p>
           </Field>
           <Field label="IMEI">
             <Input
@@ -327,59 +341,24 @@ export function CustomerFormModal({
           </div>
         </div>
 
-        <SectionLabel>Customer Accounts &amp; Terminal</SectionLabel>
+        <SectionLabel>Customer Accounts &amp; Terminals</SectionLabel>
         <p className="-mt-2 mb-3 text-xs text-text-muted">
-          The Customer Account number is the Customer Code that appears on CDR files. Select a terminal below to
-          automatically populate the Starlink Vessel ID and Kit details.
+          The Customer Account number is the Customer Code that appears on CDR files. Add each of the first
+          account&apos;s terminals below; their Starlink Vessel IDs and Kit serials are filled in automatically.
         </p>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <Field label="Select Terminal (Starlink Kit / Vessel)">
-              <Select
-                value={selectedTerminalId}
-                onChange={(e) => handleSelectTerminal(e.target.value)}
-                disabled={loadingTerminals}
-              >
-                <option value="">
-                  {loadingTerminals ? "-- Loading terminals from Starlink... --" : "-- Select a Terminal --"}
-                </option>
-                {terminals.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.displayName} — Kit: {t.serialNumber}
-                    {t.serviceLineNumber ? ` (${t.serviceLineNumber})` : ""} · {t.onlineStatus}
-                    {t.assignedCustomerName ? ` [Assigned: ${t.assignedCustomerName}]` : " [Available]"}
-                  </option>
-                ))}
-              </Select>
+            <Field label="Terminals (first account)">
+              <LinkedTerminalsPicker
+                terminals={terminals}
+                loading={loadingTerminals}
+                vesselIds={splitList(vesselIdsText)}
+                kits={splitList(iccidsText)}
+                onAdd={handleAddTerminal}
+                onRemove={handleRemoveTerminal}
+              />
             </Field>
           </div>
-
-          {selectedTerminal && (
-            <div className="sm:col-span-2 rounded-xl border border-accent-green/30 bg-accent-green/10 p-3 text-xs space-y-1">
-              <div className="flex items-center justify-between font-semibold text-accent-green">
-                <span>Selected Terminal: {selectedTerminal.displayName}</span>
-                <span className="font-mono text-[11px] uppercase">{selectedTerminal.onlineStatus}</span>
-              </div>
-              <p className="text-text-secondary">
-                Kit Serial: <strong className="font-mono text-text-primary">{selectedTerminal.serialNumber}</strong>
-                {selectedTerminal.hardwareId ? (
-                  <>
-                    {" "}
-                    · Dish: <span className="font-mono text-text-primary">{selectedTerminal.hardwareId}</span>
-                  </>
-                ) : null}
-                {selectedTerminal.serviceLineNumber ? (
-                  <>
-                    {" "}
-                    · Line: <span className="font-mono text-text-primary">{selectedTerminal.serviceLineNumber}</span>
-                  </>
-                ) : null}
-              </p>
-              <p className="text-text-muted truncate">
-                Vessel UUID: <span className="font-mono text-accent-blue">{selectedTerminal.vesselId}</span>
-              </p>
-            </div>
-          )}
 
           <div className="sm:col-span-2">
             <Field label="Customer Account Number(s)" required>
@@ -395,23 +374,27 @@ export function CustomerFormModal({
               />
             </Field>
           </div>
-          <Field label="Starlink Vessel ID (first account)" required>
-            <Input
-              name="starlinkVesselId"
-              value={starlinkVesselId}
-              onChange={(e) => setStarlinkVesselId(e.target.value)}
-              placeholder="e.g. 019ff593-6557-785c-ac33-36d11b7f301c"
-              className="font-mono text-xs"
-              required
-            />
-            <p className="mt-1 text-[11px] text-text-muted">
-              Auto-filled when you select a terminal above, or paste a vessel UUID manually.
-            </p>
-          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Starlink Vessel ID(s) (first account)" required>
+              <Textarea
+                name="starlinkVesselIds"
+                rows={3}
+                value={vesselIdsText}
+                onChange={(e) => setVesselIdsText(e.target.value)}
+                placeholder="e.g. 019ff593-6557-785c-ac33-36d11b7f301c"
+                className="font-mono text-xs"
+                required
+              />
+              <p className="mt-1 text-[11px] text-text-muted">
+                Added automatically for each terminal above. You can also paste several vessel UUIDs, one per line
+                or comma-separated.
+              </p>
+            </Field>
+          </div>
           <Field label="Service Plan (first account)" required>
             <Select name="planId" value={planId} onChange={(e) => setPlanId(e.target.value)} required>
               <option value="">-- Select Plan --</option>
-              {plans.map((p) => (
+              {activePlans.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({formatCurrency(p.monthlyPrice, p.currency)}/mo)
                 </option>

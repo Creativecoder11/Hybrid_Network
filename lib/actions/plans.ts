@@ -8,6 +8,30 @@ import { getAuthorizedUser } from "@/lib/auth/dal";
 import { servicePlanSchema } from "@/lib/validations/plan";
 import { PLAN_PROVIDER_OTHER } from "@/lib/plans/providers";
 import type { ActionState } from "@/lib/actions/customers";
+import { getActivePlanOptions } from "@/lib/plans/options";
+import type { PlanOption } from "@/lib/types/admin";
+
+/**
+ * Every page that shows plan names, prices or availability. "layout" also covers
+ * nested routes such as /admin/customers/[id] and /admin/billing/recurring.
+ */
+function revalidatePlanPages() {
+  revalidatePath("/admin/plans");
+  revalidatePath("/admin/customers", "layout");
+  revalidatePath("/admin/billing", "layout");
+  revalidatePath("/portal/plans");
+}
+
+/**
+ * Active plans for the customer / account forms. The modals call this when they open,
+ * so a plan edited in another tab shows up even if the Customers page was already loaded.
+ */
+export async function listActivePlanOptionsAction(): Promise<PlanOption[] | null> {
+  const admin = await getAuthorizedUser(["SUPER_ADMIN", "SUB_ADMIN"]);
+  // null (not []) so the form keeps the page's plans instead of emptying the dropdown.
+  if (!admin) return null;
+  return getActivePlanOptions();
+}
 
 function str(formData: FormData, key: string): string {
   return String(formData.get(key) ?? "").trim();
@@ -63,7 +87,7 @@ export async function savePlanAction(
     await ActivityLog.create({ actor: admin.id, action: "PLAN_CREATED", meta: { planId: plan._id.toString(), name: plan.name } });
   }
 
-  revalidatePath("/admin/plans");
+  revalidatePlanPages();
   return { success: planId ? "Plan updated." : "Plan created." };
 }
 
@@ -81,7 +105,7 @@ export async function togglePlanActiveAction(planId: string, isActive: boolean):
     meta: { planId, isActive },
   });
 
-  revalidatePath("/admin/plans");
+  revalidatePlanPages();
   return { success: isActive ? "Plan activated." : "Plan deactivated." };
 }
 
@@ -102,6 +126,6 @@ export async function deletePlanAction(planId: string): Promise<ActionState> {
 
   await ActivityLog.create({ actor: admin.id, action: "PLAN_UPDATED", meta: { planId, deleted: true } });
 
-  revalidatePath("/admin/plans");
+  revalidatePlanPages();
   return { success: "Plan deleted." };
 }

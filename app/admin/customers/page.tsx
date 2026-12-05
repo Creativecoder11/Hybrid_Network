@@ -10,7 +10,7 @@ import { getCurrentUser } from "@/lib/auth/dal";
 import { CustomersPageClient } from "@/components/admin/CustomersPageClient";
 import { toCustomerRow, escapeRegex } from "@/lib/admin/customerRows";
 import type { CustomerRow, PlanOption } from "@/lib/types/admin";
-import { planMonthlyTotal } from "@/lib/plans/pricing";
+import { toPlanOption } from "@/lib/plans/options";
 
 export const metadata: Metadata = {
   title: "Customers | Hybrid Networks Admin",
@@ -71,19 +71,18 @@ export default async function CustomersPage({
   const periodMonth = currentPeriodMonth();
 
   const [accounts, subs, usageRecords] = await Promise.all([
-    CustomerAccount.find({ customer: { $in: customerIds } }).select("customer accountNumber starlinkVesselIds").sort({ createdAt: 1 }).lean(),
+    CustomerAccount.find({ customer: { $in: customerIds } }).select("customer accountNumber starlinkVesselIds iccids").sort({ createdAt: 1 }).lean(),
     Subscription.find({ customer: { $in: customerIds }, status: "ACTIVE" }).populate("plan").sort({ createdAt: 1 }).lean(),
     UsageRecord.find({ customer: { $in: customerIds }, periodMonth }).lean(),
   ]);
 
   const accountsByCustomer = new Map<string, string[]>();
-  const vesselByCustomer = new Map<string, string>();
+  // The first (oldest) account is the one the Edit Customer form manages.
+  const firstAccountByCustomer = new Map<string, (typeof accounts)[number]>();
   for (const a of accounts) {
     const key = a.customer.toString();
     accountsByCustomer.set(key, [...(accountsByCustomer.get(key) ?? []), a.accountNumber]);
-    if (a.starlinkVesselIds && a.starlinkVesselIds.length > 0 && !vesselByCustomer.has(key)) {
-      vesselByCustomer.set(key, a.starlinkVesselIds[0]);
-    }
+    if (!firstAccountByCustomer.has(key)) firstAccountByCustomer.set(key, a);
   }
 
   const subByCustomer = new Map<string, { planId: string; planName: string; staticIp: string }>();
@@ -108,7 +107,8 @@ export default async function CustomersPage({
       accountNumbers: accountsByCustomer.get(c._id.toString()) ?? [],
       plan: subByCustomer.get(c._id.toString()) ?? null,
       usage: usageByCustomer.get(c._id.toString()) ?? null,
-      starlinkVesselId: vesselByCustomer.get(c._id.toString()) ?? null,
+      starlinkVesselIds: firstAccountByCustomer.get(c._id.toString())?.starlinkVesselIds ?? [],
+      iccids: firstAccountByCustomer.get(c._id.toString())?.iccids ?? [],
     })
   );
 
@@ -136,15 +136,7 @@ export default async function CustomersPage({
     suspendedRate: totalCustomers > 0 ? (suspendedCount / totalCustomers) * 100 : 0,
   };
 
-  const plans: PlanOption[] = allPlans.map((p) => ({
-    id: p._id.toString(),
-    name: p.name,
-    provider: p.provider,
-    monthlyPrice: planMonthlyTotal(p),
-    currency: p.currency,
-    sharedRatio: p.sharedRatio ?? "",
-    speedMbps: p.speedMbps ?? null,
-  }));
+  const plans: PlanOption[] = allPlans.map(toPlanOption);
 
   return (
     <CustomersPageClient

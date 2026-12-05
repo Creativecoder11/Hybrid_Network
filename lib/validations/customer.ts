@@ -36,7 +36,12 @@ export const createCustomerSchema = z.object({
   imei: z.string().optional().default(""),
   service: z.string().optional().default(""),
   vendor: z.string().optional().default(""),
-  starlinkVesselId: z.string().trim().min(1, "Starlink Vessel ID is required"),
+  // Every Starlink vessel (terminal) linked to the first Customer Account. Parsed from a
+  // comma / newline separated field; the legacy single "starlinkVesselId" is still accepted.
+  starlinkVesselIds: z
+    .array(z.string().trim().min(1).max(100))
+    .min(1, "Link at least one Starlink terminal (Vessel ID)")
+    .max(50, "An account can link at most 50 Starlink vessels"),
   starlinkServiceLineNumber: z.string().optional().default(""),
   trackingEnabled: z.boolean().optional().default(true),
 

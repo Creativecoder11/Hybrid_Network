@@ -328,14 +328,29 @@ export function CustomerDetailClient({
                           <TR key={a.id}>
                             <TD className="font-mono font-medium text-text-primary">{a.accountNumber}</TD>
                             <TD>{displayOrDash(a.name)}</TD>
-                            <TD>
+                            <TD className="whitespace-normal">
                               {a.starlinkVesselIds.length === 0 ? (
                                 <span className="text-xs text-text-muted">None linked</span>
                               ) : (
-                                <span className="flex items-center gap-1.5 text-xs">
-                                  <Satellite className="size-3.5 text-accent-green" />
-                                  {a.starlinkVesselIds.length} vessel{a.starlinkVesselIds.length === 1 ? "" : "s"}
-                                </span>
+                                <div className="min-w-[200px] max-w-xs space-y-1">
+                                  <span className="flex items-center gap-1.5 text-xs">
+                                    <Satellite className="size-3.5 text-accent-green" />
+                                    {a.starlinkVesselIds.length} vessel{a.starlinkVesselIds.length === 1 ? "" : "s"}
+                                  </span>
+                                  {/* Short vessel IDs; hover for the full UUID. */}
+                                  <ul className="space-y-0.5 font-mono text-[11px] text-text-muted">
+                                    {a.starlinkVesselIds.map((v) => (
+                                      <li key={v} title={v}>
+                                        {v.length > 13 ? `${v.slice(0, 8)}…${v.slice(-4)}` : v}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                  {a.iccids.length > 0 && (
+                                    <p className="break-words text-[11px] text-text-muted">
+                                      Kits: <span className="font-mono text-text-secondary">{a.iccids.join(", ")}</span>
+                                    </p>
+                                  )}
+                                </div>
                               )}
                             </TD>
                             <TD>{a.planName ? <Badge tone="blue">{a.planName}</Badge> : <span className="text-text-muted">--</span>}</TD>

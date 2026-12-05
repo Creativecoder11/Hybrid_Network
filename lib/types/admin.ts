@@ -32,7 +32,12 @@ export type CustomerRow = {
   imei: string;
   service: string;
   vendor: string;
+  /** First linked vessel (legacy single-value field); see starlinkVesselIds for all of them. */
   starlinkVesselId: string;
+  /** Every Starlink vessel linked to the first Customer Account. */
+  starlinkVesselIds: string[];
+  /** Kit serials / ICCIDs on the first Customer Account. */
+  iccids: string[];
   starlinkServiceLineNumber: string;
   network: NetworkInfo;
   planId: string;

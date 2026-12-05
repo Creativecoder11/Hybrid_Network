@@ -50,9 +50,12 @@ export function toCustomerRow(
     accountNumbers: string[];
     plan?: { planId: string; planName: string; staticIp: string } | null;
     usage?: UsageLean | null;
-    starlinkVesselId?: string | null;
+    /** The first Customer Account's vessels and kit serials / ICCIDs. */
+    starlinkVesselIds?: string[];
+    iccids?: string[];
   }
 ): CustomerRow {
+  const vesselIds = extras.starlinkVesselIds ?? [];
   const usage = extras.usage;
   return {
     id: c._id.toString(),
@@ -75,9 +78,11 @@ export function toCustomerRow(
     imei: c.imei ?? "",
     service: c.service ?? "",
     vendor: c.vendor ?? "",
-    // The first account's vessel is the source of truth; the profile field is
+    // The first account's vessels are the source of truth; the profile field is
     // a legacy copy that can go stale after edits in the Accounts tab.
-    starlinkVesselId: extras.starlinkVesselId || c.starlinkVesselId || "",
+    starlinkVesselId: vesselIds[0] || c.starlinkVesselId || "",
+    starlinkVesselIds: vesselIds,
+    iccids: extras.iccids ?? [],
     starlinkServiceLineNumber: c.starlinkServiceLineNumber ?? "",
     network: {
       originNumber: c.network?.originNumber ?? "",

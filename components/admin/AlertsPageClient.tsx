@@ -23,7 +23,7 @@ function AlertTable({ rows }: { rows: EnrichedAlert[] }) {
   }
   return (
     <TableContainer>
-      <Table>
+      <Table className="min-w-full">
         <THead>
           <TR>
             <TH>Device</TH>
@@ -37,14 +37,18 @@ function AlertTable({ rows }: { rows: EnrichedAlert[] }) {
         </THead>
         <TBody>
           {rows.map((a) => (
-            <TR key={a.id}>
+            <TR key={a.id} className="align-top">
               <TD className="font-medium text-text-primary">{a.terminalLabel ?? "Unknown device"}</TD>
               <TD>
                 {a.customerName ?? <span className="text-text-muted">Unassigned</span>}
                 {a.accountNumber && <span className="block font-mono text-xs text-text-muted">{a.accountNumber}</span>}
               </TD>
               <TD>{a.alertName}</TD>
-              <TD className="max-w-xs truncate">{a.description || <span className="text-text-muted">—</span>}</TD>
+              <TD className="whitespace-normal">
+                <p className="min-w-[280px] max-w-xl break-words">
+                  {a.description || <span className="text-text-muted">—</span>}
+                </p>
+              </TD>
               <TD>{a.firstSeen ? formatDateTime(a.firstSeen) : "—"}</TD>
               <TD>{a.lastSeen ? formatDateTime(a.lastSeen) : "—"}</TD>
               <TD>
