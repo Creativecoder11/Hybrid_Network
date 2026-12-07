@@ -9,11 +9,13 @@ import { Label } from "@/components/ui/Label";
 import { Button } from "@/components/ui/Button";
 import { changePasswordAction } from "@/lib/actions/profile";
 import type { ActionState } from "@/lib/actions/customers";
+import { usePortalReadOnly, PREVIEW_DISABLED_TITLE } from "@/components/portal/PortalPreviewContext";
 
 function SubmitButton() {
   const { pending } = useFormStatus();
+  const readOnly = usePortalReadOnly();
   return (
-    <Button type="submit" loading={pending}>
+    <Button type="submit" loading={pending} disabled={readOnly} title={readOnly ? PREVIEW_DISABLED_TITLE : undefined}>
       Update Password
     </Button>
   );

@@ -26,6 +26,8 @@ export async function sendMail(options: {
   to: string;
   subject: string;
   html: string;
+  /** Plain-text alternative; recommended for automated notices (better deliverability). */
+  text?: string;
   attachments?: { filename: string; content: Buffer }[];
 }) {
   const t = getTransporter();
@@ -44,6 +46,7 @@ export async function sendMail(options: {
     to: options.to,
     subject: options.subject,
     html: options.html,
+    text: options.text,
     attachments: options.attachments,
   });
 

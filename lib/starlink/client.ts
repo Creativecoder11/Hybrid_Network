@@ -18,6 +18,11 @@ const SLASH_API_BASE_URL = (
   process.env.SLASH_API_BASE_URL || process.env.STARLINK_API_BASE_URL || "https://slash-api.rudra.sh/api/v1"
 ).replace(/\/+$/, "");
 
+/** True when a SLASH API key is configured (background jobs skip SLASH entirely otherwise). */
+export function hasSlashApiKey(): boolean {
+  return Boolean(process.env.SLASH_API_KEY || process.env.API_URL);
+}
+
 function getApiKey(): string {
   const key = process.env.SLASH_API_KEY || process.env.API_URL;
   if (!key) {

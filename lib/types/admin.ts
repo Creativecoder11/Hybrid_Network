@@ -40,9 +40,14 @@ export type CustomerRow = {
   iccids: string[];
   starlinkServiceLineNumber: string;
   network: NetworkInfo;
+  /** Newest active plan on the first account. */
   planId: string;
   planName: string;
   staticIp: string;
+  /** Every active plan on the first account, oldest first: the plans the Edit Customer form manages. */
+  firstAccountPlans: AccountPlanRow[];
+  /** Every active plan across all the customer's accounts, oldest first. */
+  planNames: string[];
   usage: {
     volumeDataGB: number;
     volumeMin: number;
@@ -150,6 +155,19 @@ export type CustomerDetail = CustomerRow & {
   tempPasswordExpiresAt: string | null;
 };
 
+/** One active plan (Subscription) on a Customer Account. */
+export type AccountPlanRow = {
+  subscriptionId: string;
+  planId: string;
+  planName: string;
+  /** Base price + additional cost. */
+  monthlyPrice: number;
+  currency: string;
+  staticIp: string;
+  /** Kits the plan covers; empty = every kit on the account. */
+  kits: string[];
+};
+
 /** A Customer Account (account number = Customer Code) on the admin customer page. */
 export type CustomerAccountRow = {
   id: string;
@@ -157,14 +175,20 @@ export type CustomerAccountRow = {
   name: string;
   status: "ACTIVE" | "SUSPENDED" | "CLOSED";
   starlinkVesselIds: string[];
+  /**
+   * One entry per linked vessel, in starlinkVesselIds order: its name from Starlink (null when it
+   * couldn't be read) and this account's kits that sit on that vessel.
+   */
+  linkedVessels: { vesselId: string; name: string | null; kits: string[] }[];
+  /** Kits on the account that couldn't be matched to one of its vessels. */
+  otherKits: string[];
   slashAccountNumber: string;
   iccids: string[];
   cardName: string;
   allowedProductCodes: string[];
   notes: string;
-  planId: string;
-  planName: string;
-  staticIp: string;
+  /** Active plans on the account, oldest first. */
+  plans: AccountPlanRow[];
   invoiceCount: number;
   createdAt: string;
 };

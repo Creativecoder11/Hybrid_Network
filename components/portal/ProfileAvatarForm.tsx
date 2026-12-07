@@ -7,6 +7,7 @@ import { Camera, Trash2, Upload, Loader2, Check } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { updateAvatarAction, removeAvatarAction } from "@/lib/actions/profile";
+import { usePortalReadOnly } from "@/components/portal/PortalPreviewContext";
 
 export function ProfileAvatarForm({
   user,
@@ -22,6 +23,9 @@ export function ProfileAvatarForm({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  // Read-only during an admin preview (the server refuses it too).
+  const readOnly = usePortalReadOnly();
+  const locked = isPending || readOnly;
 
   const currentAvatar = previewUrl || user.avatarUrl || null;
   const hasCustomAvatar = Boolean(user.avatarUrl);
@@ -106,7 +110,7 @@ export function ProfileAvatarForm({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={isPending}
+            disabled={locked}
             className="absolute inset-0 flex items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 disabled:pointer-events-none"
             aria-label="Upload photo"
             title="Change photo"
@@ -141,7 +145,7 @@ export function ProfileAvatarForm({
             <Button
               type="button"
               onClick={handleSaveAvatar}
-              disabled={isPending}
+              disabled={locked}
               className="gap-1.5"
             >
               {isPending ? (
@@ -160,7 +164,7 @@ export function ProfileAvatarForm({
               type="button"
               variant="secondary"
               onClick={handleCancelPreview}
-              disabled={isPending}
+              disabled={locked}
             >
               Cancel
             </Button>
@@ -171,7 +175,7 @@ export function ProfileAvatarForm({
               type="button"
               variant="secondary"
               onClick={() => fileInputRef.current?.click()}
-              disabled={isPending}
+              disabled={locked}
               className="gap-1.5"
             >
               <Upload className="size-3.5" />
@@ -183,7 +187,7 @@ export function ProfileAvatarForm({
                 type="button"
                 variant="ghost"
                 onClick={handleRemoveAvatar}
-                disabled={isPending}
+                disabled={locked}
                 className="gap-1.5 text-text-muted hover:text-red hover:bg-red/10"
                 title="Remove profile picture"
               >

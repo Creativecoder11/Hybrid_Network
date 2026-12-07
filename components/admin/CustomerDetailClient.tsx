@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -18,6 +18,7 @@ import {
   KeyRound,
   Satellite,
   LifeBuoy,
+  MonitorPlay,
 } from "lucide-react";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/Card";
@@ -41,6 +42,7 @@ import {
   setCustomerTrackingAction,
 } from "@/lib/actions/customers";
 import { deleteCustomerAccountAction } from "@/lib/actions/accounts";
+import { startPortalPreviewAction } from "@/lib/actions/portalPreview";
 import {
   deletePortalUserAction,
   reinvitePortalUserAction,
@@ -75,6 +77,20 @@ const STATUS_TONE: Record<CustomerDetail["status"], "green" | "amber" | "red"> =
   SUSPENDED: "amber",
   INVITED: "red",
 };
+
+/** First 8 and last 4 characters of a vessel UUID; hover shows the full id. */
+function shortVesselId(id: string): string {
+  return id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
+}
+
+/**
+ * Lines for the Kit Number column. When kits could be matched to vessels, line i holds the kits on
+ * vessel i (null = none), so both columns read across; unmatched kits follow. Otherwise a plain list.
+ */
+function kitLines(a: CustomerAccountRow): (string | null)[] {
+  const paired = a.linkedVessels.some((v) => v.kits.length > 0);
+  return paired ? [...a.linkedVessels.map((v) => v.kits.join(", ") || null), ...a.otherKits] : a.iccids;
+}
 
 function InfoRow({ label, value }: { label: string; value?: string | null }) {
   return (
@@ -145,6 +161,23 @@ export function CustomerDetailClient({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [newTicketOpen, setNewTicketOpen] = useState(false);
   const [trackingEnabled, setTrackingEnabled] = useState(customer.trackingEnabled !== false);
+  const [isPreviewPending, startPreviewTransition] = useTransition();
+  const [previewingUserId, setPreviewingUserId] = useState<string | null>(null);
+
+  /**
+   * Opens the customer portal read-only as this customer's main login, or as one
+   * of its portal users. The action redirects on success; errors come back here.
+   */
+  function handlePreview(portalUserId?: string) {
+    setPreviewingUserId(portalUserId ?? customer.id);
+    startPreviewTransition(async () => {
+      const result = await startPortalPreviewAction(customer.id, portalUserId ?? null);
+      if (result?.error) {
+        toast.error(result.error);
+        setPreviewingUserId(null);
+      }
+    });
+  }
 
   async function handleToggleTracking(nextVal: boolean) {
     const previous = trackingEnabled;
@@ -205,10 +238,26 @@ export function CustomerDetailClient({
             {customer.customerId} · {accounts.length} account{accounts.length === 1 ? "" : "s"} · {customer.email}
           </span>
         </div>
-        <Button onClick={() => setEditOpen(true)}>
-          <Pencil className="size-4" />
-          Edit Customer
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => handlePreview()}
+            loading={isPreviewPending && previewingUserId === customer.id}
+            disabled={customer.status === "SUSPENDED" || isPreviewPending}
+            title={
+              customer.status === "SUSPENDED"
+                ? "Reactivate the customer to preview their portal"
+                : "Open the customer portal as this customer, read-only"
+            }
+          >
+            <MonitorPlay className="size-4" />
+            Preview Portal
+          </Button>
+          <Button onClick={() => setEditOpen(true)}>
+            <Pencil className="size-4" />
+            Edit Customer
+          </Button>
+        </div>
       </div>
 
       <Tabs
@@ -316,7 +365,8 @@ export function CustomerDetailClient({
                         <TR>
                           <TH>Account Number</TH>
                           <TH>Name</TH>
-                          <TH>Starlink Vessels</TH>
+                          <TH>Vessels Name</TH>
+                          <TH>Kit Number</TH>
                           <TH>Plan</TH>
                           <TH>Bills</TH>
                           <TH>Status</TH>
@@ -328,32 +378,77 @@ export function CustomerDetailClient({
                           <TR key={a.id}>
                             <TD className="font-mono font-medium text-text-primary">{a.accountNumber}</TD>
                             <TD>{displayOrDash(a.name)}</TD>
-                            <TD className="whitespace-normal">
-                              {a.starlinkVesselIds.length === 0 ? (
+                            {/* Vessels and kits are top-aligned with matching line heights so each kit
+                                sits on the same line as its vessel. */}
+                            <TD className="align-top">
+                              {a.linkedVessels.length === 0 ? (
                                 <span className="text-xs text-text-muted">None linked</span>
                               ) : (
-                                <div className="min-w-[200px] max-w-xs space-y-1">
-                                  <span className="flex items-center gap-1.5 text-xs">
+                                <div className="min-w-[160px] max-w-[260px]">
+                                  <p className="mb-1 flex h-5 items-center gap-1.5 text-xs text-text-muted">
                                     <Satellite className="size-3.5 text-accent-green" />
-                                    {a.starlinkVesselIds.length} vessel{a.starlinkVesselIds.length === 1 ? "" : "s"}
-                                  </span>
-                                  {/* Short vessel IDs; hover for the full UUID. */}
-                                  <ul className="space-y-0.5 font-mono text-[11px] text-text-muted">
-                                    {a.starlinkVesselIds.map((v) => (
-                                      <li key={v} title={v}>
-                                        {v.length > 13 ? `${v.slice(0, 8)}…${v.slice(-4)}` : v}
+                                    {a.linkedVessels.length} vessel{a.linkedVessels.length === 1 ? "" : "s"}
+                                  </p>
+                                  <ul className="text-xs leading-5">
+                                    {a.linkedVessels.map((v) => (
+                                      <li key={v.vesselId} title={v.vesselId} className="truncate">
+                                        {v.name ?? (
+                                          <span className="font-mono text-text-muted">{shortVesselId(v.vesselId)}</span>
+                                        )}
                                       </li>
                                     ))}
                                   </ul>
-                                  {a.iccids.length > 0 && (
-                                    <p className="break-words text-[11px] text-text-muted">
-                                      Kits: <span className="font-mono text-text-secondary">{a.iccids.join(", ")}</span>
-                                    </p>
+                                </div>
+                              )}
+                            </TD>
+                            <TD className="align-top">
+                              {a.iccids.length === 0 ? (
+                                <span className="text-xs text-text-muted">--</span>
+                              ) : (
+                                <div>
+                                  <p className="mb-1 flex h-5 items-center text-xs text-text-muted">
+                                    {a.iccids.length} kit{a.iccids.length === 1 ? "" : "s"}
+                                  </p>
+                                  <ul className="font-mono text-xs leading-5 text-text-secondary">
+                                    {kitLines(a).map((line, i) => (
+                                      <li key={i}>{line ?? <span className="text-text-muted">--</span>}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                            </TD>
+                            <TD className="align-top">
+                              {a.plans.length === 0 ? (
+                                <span className="text-text-muted">--</span>
+                              ) : (
+                                <div className="flex max-w-[220px] flex-col items-start gap-1">
+                                  {a.plans.map((p) => (
+                                    <Badge
+                                      key={p.subscriptionId}
+                                      tone="blue"
+                                      title={p.kits.length > 0 ? `Covers ${p.kits.join(", ")}` : "Covers every kit on the account"}
+                                    >
+                                      {p.planName}
+                                      {p.kits.length > 0 && (
+                                        <span className="ml-1 opacity-70">
+                                          · {p.kits.length} kit{p.kits.length === 1 ? "" : "s"}
+                                        </span>
+                                      )}
+                                    </Badge>
+                                  ))}
+                                  {a.plans.length > 1 && (
+                                    <span className="text-[11px] text-text-muted">
+                                      {a.plans.length} plans
+                                      {a.plans.every((p) => p.currency === a.plans[0].currency) &&
+                                        ` · ${formatCurrency(
+                                          a.plans.reduce((sum, p) => sum + Math.round(p.monthlyPrice * 100), 0) / 100,
+                                          a.plans[0].currency
+                                        )}/mo`}
+                                    </span>
                                   )}
                                 </div>
                               )}
                             </TD>
-                            <TD>{a.planName ? <Badge tone="blue">{a.planName}</Badge> : <span className="text-text-muted">--</span>}</TD>
                             <TD>{a.invoiceCount}</TD>
                             <TD>
                               <Badge tone={ACCOUNT_TONE[a.status]}>{a.status}</Badge>
@@ -437,6 +532,17 @@ export function CustomerDetailClient({
                             <TD className="text-xs text-text-muted">{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "Never"}</TD>
                             <TD>
                               <div className="flex flex-wrap items-center justify-end gap-1">
+                                {u.status !== "SUSPENDED" && customer.status !== "SUSPENDED" && (
+                                  <button
+                                    onClick={() => handlePreview(u.isPrimary ? undefined : u.id)}
+                                    disabled={isPreviewPending}
+                                    className="rounded-lg p-1.5 text-text-muted hover:bg-surface-raised hover:text-accent-blue disabled:opacity-50"
+                                    aria-label={`Preview the portal as ${u.name}`}
+                                    title="Preview portal as this user (read-only)"
+                                  >
+                                    <MonitorPlay className="size-4" />
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => setEditingUser(u)}
                                   className="rounded-lg p-1.5 text-text-muted hover:bg-surface-raised hover:text-accent-blue"
@@ -510,21 +616,32 @@ export function CustomerDetailClient({
                         <TH>Provider</TH>
                         <TH>Price</TH>
                         <TH>Static IP</TH>
-                        <TH>Terminal IDs</TH>
+                        <TH>Covers</TH>
                         <TH>Start</TH>
+                        <TH>End</TH>
                         <TH>Status</TH>
                       </TR>
                     </THead>
                     <TBody>
-                      {customer.subscriptions.map((s) => (
+                      {/* Active plans first, then ended ones; newest first within each. */}
+                      {[...customer.subscriptions]
+                        .sort((x, y) => Number(y.status === "ACTIVE") - Number(x.status === "ACTIVE"))
+                        .map((s) => (
                         <TR key={s.id}>
                           <TD className="font-mono text-xs">{displayOrDash(s.accountNumber)}</TD>
                           <TD className="font-medium text-text-primary">{s.planName}</TD>
                           <TD>{s.planProvider}</TD>
                           <TD>{formatCurrency(s.monthlyPrice, s.currency)}/mo</TD>
                           <TD className="font-mono text-xs">{displayOrDash(s.staticIp)}</TD>
-                          <TD className="font-mono text-xs">{s.terminalIds.join(", ") || "--"}</TD>
+                          <TD className="max-w-xs whitespace-normal text-xs">
+                            {s.terminalIds.length === 0 ? (
+                              <span className="text-text-muted">All kits</span>
+                            ) : (
+                              <span className="font-mono">{s.terminalIds.join(", ")}</span>
+                            )}
+                          </TD>
                           <TD>{formatDate(s.startDate)}</TD>
+                          <TD>{s.endDate ? formatDate(s.endDate) : <span className="text-text-muted">--</span>}</TD>
                           <TD>
                             <Badge tone={s.status === "ACTIVE" ? "green" : s.status === "PAUSED" ? "amber" : "neutral"}>
                               {s.status}
@@ -788,7 +905,11 @@ export function CustomerDetailClient({
                         <p className="font-medium text-text-primary">
                           {a.action === "FEATURE_TRACKING_CHANGED" && typeof a.meta.trackingEnabled === "boolean"
                             ? `GPS Vessel Tracking turned ${a.meta.trackingEnabled ? "ON" : "OFF"}`
-                            : a.action.replace(/_/g, " ")}
+                            : (a.action === "USAGE_ALERT_SENT" || a.action === "USAGE_ALERT_FAILED") &&
+                                typeof a.meta.threshold === "number"
+                              ? `${a.meta.threshold}% data usage notice ${a.action === "USAGE_ALERT_SENT" ? "emailed" : "failed to send"}` +
+                                (a.meta.accountNumber ? ` · Account ${String(a.meta.accountNumber)}` : "")
+                              : a.action.replace(/_/g, " ")}
                         </p>
                         <p className="text-xs text-text-muted">by {a.actorName}</p>
                       </div>

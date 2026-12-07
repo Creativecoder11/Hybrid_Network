@@ -76,14 +76,14 @@ export function CreateBillModal({
       open
       onClose={onClose}
       title="Create New Bill"
-      description="Bill one Customer Account for its active service plan"
+      description="Bill one Customer Account for all of its active service plans"
       size="lg"
       footer={
         <>
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form="bill-form" loading={isPending} disabled={!selected}>
+          <Button type="submit" form="bill-form" loading={isPending} disabled={!selected || selected.mixedCurrency}>
             Create Bill
           </Button>
         </>
@@ -162,24 +162,47 @@ export function CreateBillModal({
 
         {selected && (
           <div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-accent-green">Current Plan</p>
-            <div className="flex items-center justify-between rounded-xl bg-text-primary/5 px-4 py-3.5">
-              <div className="flex items-center gap-3">
-                <span className="flex size-10 items-center justify-center rounded-lg bg-accent-blue/15 text-accent-blue">
-                  <Wifi className="size-5" />
-                </span>
-                <div>
-                  <p className="text-sm font-semibold text-text-primary">{selected.planName}</p>
-                  <p className="text-xs text-text-secondary">{selected.planSpecLabel}</p>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-accent-green">
+              {selected.plans.length > 1 ? `Current Plans (${selected.plans.length})` : "Current Plan"}
+            </p>
+            <div className="divide-y divide-line-soft overflow-hidden rounded-xl bg-text-primary/5">
+              {selected.plans.map((p, i) => (
+                <div key={i} className="flex items-center justify-between gap-3 px-4 py-3.5">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent-blue/15 text-accent-blue">
+                      <Wifi className="size-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-text-primary">{p.name}</p>
+                      <p className="truncate text-xs text-text-secondary">{p.specLabel}</p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="text-lg font-bold text-accent-blue">{formatCurrency(p.monthlyPrice, p.currency)}</p>
+                    <p className="text-xs text-text-muted">Per Month</p>
+                  </div>
                 </div>
-              </div>
-              <div className="text-right">
-                <p className="text-lg font-bold text-accent-blue">
-                  {formatCurrency(selected.planMonthlyPrice, selected.planCurrency)}
-                </p>
-                <p className="text-xs text-text-muted">Per Month</p>
-              </div>
+              ))}
+              {selected.plans.length > 1 && !selected.mixedCurrency && (
+                <div className="flex items-center justify-between px-4 py-2.5 text-sm">
+                  <span className="text-text-muted">All plans, per month</span>
+                  <span className="font-semibold text-text-primary">
+                    {formatCurrency(selected.planMonthlyPrice, selected.planCurrency)}
+                  </span>
+                </div>
+              )}
             </div>
+            {selected.plans.length > 1 && !selected.mixedCurrency && (
+              <p className="mt-1.5 text-[11px] text-text-muted">
+                Each plan and its fees get their own line on the bill. Changing the amount puts it on a single line instead.
+              </p>
+            )}
+            {selected.mixedCurrency && (
+              <p className="mt-2 rounded-xl border border-red/30 bg-red/10 px-3.5 py-2.5 text-xs text-red">
+                This account&apos;s plans use different currencies, so they can&apos;t go on one bill. Edit the account
+                so all its plans share one currency.
+              </p>
+            )}
           </div>
         )}
 

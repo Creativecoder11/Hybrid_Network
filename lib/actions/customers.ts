@@ -6,7 +6,6 @@ import { connectDB } from "@/lib/db/connect";
 import { User, CUSTOMER_PROFILE_FILTER } from "@/models/User";
 import { CustomerAccount, normalizeAccountNumber } from "@/models/CustomerAccount";
 import { Subscription } from "@/models/Subscription";
-import { ServicePlan } from "@/models/ServicePlan";
 import { UsageRecord } from "@/models/UsageRecord";
 import { Invoice } from "@/models/Invoice";
 import { CdrRecord } from "@/models/CdrRecord";
@@ -16,7 +15,8 @@ import { ActivityLog } from "@/models/ActivityLog";
 import { getAuthorizedUser } from "@/lib/auth/dal";
 import { generateCustomerId } from "@/lib/utils/ids";
 import { sendCustomerInvitation } from "@/lib/auth/temporaryCredentials";
-import { parseList } from "@/lib/validations/account";
+import { parseList, readPlanRows } from "@/lib/validations/account";
+import { applyPlanSync, preparePlanSync, type PreparedPlanSync } from "@/lib/plans/syncAccountPlans";
 import { validateVesselIds } from "@/lib/accounts/vessels";
 import { createCustomerSchema, updateCustomerSchema, manualUsageSchema } from "@/lib/validations/customer";
 
@@ -107,8 +107,7 @@ export async function createCustomerAction(
     ...profileFields(formData),
     accountNumbers: parseList(str(formData, "accountNumbers")),
     starlinkVesselIds: vesselIdsFromForm(formData),
-    planId: str(formData, "planId"),
-    staticIp: str(formData, "staticIp"),
+    plans: readPlanRows(formData),
     trackingEnabled: formData.get("trackingEnabled") !== "false",
   });
   if (!parsed.success) {
@@ -137,6 +136,10 @@ export async function createCustomerAction(
     const vesselError = await validateVesselIds(data.starlinkVesselIds);
     if (vesselError) return { error: vesselError };
   }
+
+  // The first account's plans are checked before anything is created.
+  const planSync = await preparePlanSync(null, data.plans, iccids);
+  if ("error" in planSync) return { error: planSync.error };
 
   const customerId = await generateCustomerId();
   const customer = await User.create({
@@ -184,16 +187,7 @@ export async function createCustomerAction(
     });
   }
 
-  if (data.planId && mongoose.isValidObjectId(data.planId) && accounts[0]) {
-    await Subscription.create({
-      customer: customer._id,
-      customerAccount: accounts[0]._id,
-      plan: data.planId,
-      status: "ACTIVE",
-      staticIp: data.staticIp,
-      terminalIds: iccids,
-    });
-  }
+  if (accounts[0]) await applyPlanSync(accounts[0]._id, customer._id.toString(), planSync, admin.id);
 
   await ActivityLog.create({
     actor: admin.id,
@@ -247,8 +241,6 @@ export async function updateCustomerAction(
 
   const rawAccountNumbers = parseList(str(formData, "accountNumbers"));
   const starlinkVesselIds = vesselIdsFromForm(formData);
-  const planId = str(formData, "planId");
-  const staticIp = str(formData, "staticIp");
 
   const parsed = updateCustomerSchema.safeParse({
     id,
@@ -256,8 +248,8 @@ export async function updateCustomerAction(
     status: (str(formData, "status") || undefined) as "ACTIVE" | "SUSPENDED" | "INVITED" | undefined,
     accountNumbers: rawAccountNumbers,
     starlinkVesselIds,
-    planId,
-    staticIp,
+    plansSubmitted: formData.get("plansSubmitted") === "1",
+    plans: readPlanRows(formData),
     trackingEnabled: formData.has("trackingEnabled") ? formData.get("trackingEnabled") !== "false" : undefined,
   });
   if (!parsed.success) {
@@ -291,19 +283,30 @@ export async function updateCustomerAction(
     if (taken) return { error: `Customer Account number ${taken.accountNumber} is already in use by another customer.` };
   }
 
+  // The first (oldest) account: the one whose vessels, kits and plans this form manages.
+  const primary = await CustomerAccount.findOne({ customer: customer._id })
+    .sort({ createdAt: 1 })
+    .select("starlinkVesselIds")
+    .lean();
+
   // The vessels are synced onto the customer's first account below, so that
   // account must not count as a clash — otherwise every save of an unchanged
   // vessel fails with "already linked". Only newly added vessels are checked.
   if (data.starlinkVesselIds.length > 0) {
-    const primary = await CustomerAccount.findOne({ customer: customer._id })
-      .sort({ createdAt: 1 })
-      .select("starlinkVesselIds")
-      .lean();
     const added = data.starlinkVesselIds.filter((v) => !primary?.starlinkVesselIds?.includes(v));
     if (added.length > 0) {
       const vesselError = await validateVesselIds(added, primary?._id.toString());
       if (vesselError) return { error: vesselError };
     }
+  }
+
+  // Check the first account's plans before saving anything. The account's kits after
+  // this save are the form's ICCID list. Without an account yet, every plan is new.
+  let planSync: PreparedPlanSync | null = null;
+  if (data.plansSubmitted) {
+    const prepared = await preparePlanSync(primary?._id.toString() ?? null, data.plans, iccids);
+    if ("error" in prepared) return { error: prepared.error };
+    planSync = prepared;
   }
 
   const before = { name: customer.name, email: customer.email, status: customer.status };
@@ -414,45 +417,10 @@ export async function updateCustomerAction(
     await existingAccounts[0].save();
   }
 
-  // Sync Subscription for the primary account
-  const primaryAccount = existingAccounts[0] || (await CustomerAccount.findOne({ customer: customer._id }).sort({ createdAt: 1 }));
-  if (primaryAccount) {
-    const activeSub = await Subscription.findOne({
-      customer: customer._id,
-      customerAccount: primaryAccount._id,
-      status: "ACTIVE",
-    }).sort({ createdAt: -1 });
-
-    if (data.planId && mongoose.isValidObjectId(data.planId) && (await ServicePlan.exists({ _id: data.planId }))) {
-      if (activeSub) {
-        if (activeSub.plan.toString() !== data.planId) {
-          await ActivityLog.create({
-            actor: admin.id,
-            targetCustomer: customer._id,
-            targetAccount: primaryAccount._id,
-            action: "PLAN_CHANGED",
-            meta: { from: activeSub.plan.toString(), to: data.planId },
-          });
-          activeSub.plan = data.planId as unknown as typeof activeSub.plan;
-        }
-        activeSub.staticIp = data.staticIp ?? "";
-        activeSub.terminalIds = iccids;
-        await activeSub.save();
-      } else {
-        await Subscription.create({
-          customer: customer._id,
-          customerAccount: primaryAccount._id,
-          plan: data.planId,
-          status: "ACTIVE",
-          staticIp: data.staticIp ?? "",
-          terminalIds: iccids,
-        });
-      }
-    } else if (activeSub) {
-      activeSub.staticIp = data.staticIp ?? "";
-      activeSub.terminalIds = iccids;
-      await activeSub.save();
-    }
+  // Sync the first account's plans: new ones start, changed ones update, removed ones end.
+  const primaryAccount = existingAccounts[0];
+  if (planSync && primaryAccount) {
+    await applyPlanSync(primaryAccount._id, customer._id.toString(), planSync, admin.id);
   }
 
   await ActivityLog.create({

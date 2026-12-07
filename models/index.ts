@@ -16,3 +16,4 @@ export * from "./SupportTicket";
 export * from "./ActivityLog";
 export * from "./Settings";
 export * from "./TerminalState";
+export * from "./UsageAlert";

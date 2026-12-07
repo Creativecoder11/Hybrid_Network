@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db/connect";
 import { User, CUSTOMER_PROFILE_FILTER } from "@/models/User";
 import { Invoice } from "@/models/Invoice";
 import { Subscription } from "@/models/Subscription";
+import { joinPlanNames } from "@/lib/plans/accountPlans";
 import { UsageRecord } from "@/models/UsageRecord";
 import { CdrBatch } from "@/models/CdrBatch";
 import type { AdminDashboardStats, OutstandingBillRow, RevenuePoint, TopCustomerRow } from "@/lib/types/dashboard";
@@ -102,8 +103,16 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
       periodMonth: { $in: outstandingInvoices.map((i) => i.periodMonth) },
     }).lean(),
   ]);
+  // Every active plan's name per customer (a customer can have several).
+  const planNamesByCustomer = new Map<string, string[]>();
+  for (const s of activeSubs) {
+    const name = (s.plan as unknown as { name?: string } | null)?.name;
+    if (!name) continue;
+    const key = s.customer.toString();
+    planNamesByCustomer.set(key, [...(planNamesByCustomer.get(key) ?? []), name]);
+  }
   const planByCustomer = new Map(
-    activeSubs.map((s) => [s.customer.toString(), (s.plan as unknown as { name: string })?.name ?? ""])
+    Array.from(planNamesByCustomer.entries()).map(([id, names]) => [id, joinPlanNames(names)])
   );
   const usageByCustomerPeriod = new Map(
     usageRecords.map((u) => [`${u.customer.toString()}|${u.periodMonth}`, u.volumeDataBytes ?? 0])
@@ -160,7 +169,21 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
 
   // ----- Revenue by plan (this month's collections) -----
   const planTotals = new Map<string, number>();
+  const SUBSCRIPTION_LINE = " — Monthly Subscription";
   for (const inv of planRevenueAgg) {
+    // A bill for several plans has a "<plan> — Monthly Subscription" line per plan:
+    // share its total between them in proportion to those lines.
+    const planLines = inv.lineItems.filter(
+      (li) => li.description.endsWith(SUBSCRIPTION_LINE) && !li.description.includes(" + ")
+    );
+    const planLineSum = planLines.reduce((sum, li) => sum + li.amount, 0);
+    if (planLines.length > 1 && planLineSum > 0) {
+      for (const li of planLines) {
+        const name = li.description.slice(0, -SUBSCRIPTION_LINE.length);
+        planTotals.set(name, (planTotals.get(name) ?? 0) + (inv.total * li.amount) / planLineSum);
+      }
+      continue;
+    }
     const plan = (inv.subscription as unknown as { plan: { name: string } | null })?.plan;
     const name = plan?.name ?? "No Plan";
     planTotals.set(name, (planTotals.get(name) ?? 0) + inv.total);

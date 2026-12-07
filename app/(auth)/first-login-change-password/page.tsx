@@ -15,7 +15,7 @@ export default async function FirstLoginChangePasswordPage() {
     redirect("/login");
   }
 
-  if (!user.mustChangePassword) {
+  if (!user.mustChangePassword || user.impersonation) {
     redirect(user.role === "CUSTOMER" ? "/portal" : "/admin");
   }
 

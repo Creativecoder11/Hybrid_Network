@@ -11,6 +11,8 @@ export async function register() {
     if (process.env.NEXT_PHASE !== "phase-production-build") {
       const { startRecurringInvoiceTimer } = await import("./lib/billing/recurring");
       startRecurringInvoiceTimer();
+      const { startUsageAlertTimer } = await import("./lib/usageAlerts/run");
+      startUsageAlertTimer();
     }
   }
 }

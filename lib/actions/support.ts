@@ -9,6 +9,7 @@ import { User, CUSTOMER_PROFILE_FILTER } from "@/models/User";
 import { sendMail } from "@/lib/email/mailer";
 import { adminTicketOpenedEmailHtml } from "@/emails/templates";
 import { getAuthorizedUser } from "@/lib/auth/dal";
+import { previewReadOnlyError } from "@/lib/auth/previewRules";
 import { generateTicketNumber } from "@/lib/utils/ids";
 import {
   adminCreateTicketSchema,
@@ -29,6 +30,8 @@ export async function createTicketAction(
 ): Promise<ActionState> {
   const user = await getAuthorizedUser(["CUSTOMER"]);
   if (!user) return { error: "You're not authorized to perform this action." };
+  const readOnly = previewReadOnlyError(user);
+  if (readOnly) return readOnly;
 
   const parsed = createTicketSchema.safeParse({
     subject: str(formData, "subject"),
@@ -151,6 +154,9 @@ export async function replyTicketAction(
 ): Promise<ActionState> {
   const user = await getAuthorizedUser(["SUPER_ADMIN", "SUB_ADMIN", "CUSTOMER"]);
   if (!user) return { error: "You're not authorized to perform this action." };
+  // An admin previewing the portal is acting as the customer: read-only.
+  const readOnly = previewReadOnlyError(user);
+  if (readOnly) return readOnly;
 
   const parsed = replyTicketSchema.safeParse({
     ticketId: str(formData, "ticketId"),

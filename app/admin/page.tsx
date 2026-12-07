@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { after } from "next/server";
 import { ArrowRight, Satellite, AlertTriangle } from "lucide-react";
 import { requireRole } from "@/lib/auth/dal";
 import { getAdminDashboardStats } from "@/lib/dashboard/adminStats";
 import { listTerminals } from "@/lib/terminals/service";
 import { listTerminalAlerts } from "@/lib/terminals/alerts";
 import { computeFleetOverview } from "@/lib/terminals/fleetStats";
+import { runUsageAlertsSafely } from "@/lib/usageAlerts/run";
 import { Card, CardContent } from "@/components/ui/Card";
 import { StatCard } from "@/components/ui/StatCard";
 import { Badge } from "@/components/ui/Badge";
@@ -31,6 +33,9 @@ function pctChange(current: number, previous: number): { value: string; positive
 
 export default async function AdminDashboardPage() {
   const user = await requireRole(["SUPER_ADMIN", "SUB_ADMIN"], "/portal");
+  // Catch up on usage notices the timer missed while the app slept; runs
+  // after the response so it never slows the dashboard down.
+  after(runUsageAlertsSafely);
   const [stats, terminals, alerts] = await Promise.all([
     getAdminDashboardStats(),
     listTerminals(),

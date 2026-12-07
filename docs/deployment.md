@@ -149,6 +149,20 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 Don't set `PORT` yourself — hPanel assigns it and injects it into the
 app's environment; `server.js` already reads `process.env.PORT`.
 
+**Admin "Preview Portal" across the two subdomains.** An admin can open a
+customer's portal read-only from the customer's admin page. Because the two
+apps can't share a cookie, the admin app sends the browser to
+`https://customer.yourdomain.com/api/auth/impersonate?token=…` with a signed
+token that is valid for 60 seconds and can be used once; "Exit Preview" sends
+it back to `https://admin.yourdomain.com/api/auth/impersonate/exit?token=…`
+the same way. This needs nothing extra beyond the settings above: both apps
+must have the same `JWT_SECRET`, the same `MONGODB_URI` (used tokens are
+recorded in the activity log), `PORTAL_MODE` set, and both
+`ADMIN_PORTAL_URL` and `CUSTOMER_PORTAL_URL` filled in. On a single domain
+or `localhost`, the preview simply swaps the session cookie and no token is
+involved. Previews end automatically after 2 hours. See
+`lib/auth/impersonation.ts`.
+
 ## 6. Build and start each app
 
 SSH into each application's shell (hPanel gives you a per-app "Enter
@@ -222,6 +236,11 @@ build's pages.
 - **Login redirects loop or fails silently** — almost always the SSL/
   `secure` cookie issue from §7, or `JWT_SECRET` differing between the two
   apps after a manual edit.
+- **"Preview Portal" lands back on the admin Customers list instead of the
+  customer portal** — the customer app rejected the handoff token: check that
+  `JWT_SECRET` and `MONGODB_URI` match on both apps, that the customer app has
+  `PORTAL_MODE=customer`, and that the two servers' clocks are correct (the
+  token is only valid for 60 seconds).
 - **Images look soft / a build warning mentions `sharp`** — optional, but
   `npm install sharp` on each app improves `next/image` output quality in
   a self-hosted (non-Vercel) deployment. Not required to function.
@@ -256,3 +275,33 @@ both deployments start at the same time. To run them manually instead, set
 `SKIP_BOOT_MIGRATIONS=true` and run `npm run migrate` from the app directory.
 **Take an Atlas backup/snapshot before deploying this release.**
 
+
+## Data usage notices (25% / 50% / 75% / 100%)
+
+Customers are emailed automatically when an account's data usage for the
+current billing cycle reaches 25%, 50%, 75% and 100% of its monthly allowance, using
+the same SMTP settings as invoices (`SMTP_*`, `EMAIL_FROM`). No extra
+configuration is needed.
+
+- **Who gets it:** the Customer Profile's email, for each **Active** account
+  whose profile isn't suspended. Accounts with no allowance (unlimited plans)
+  never get notices.
+- **Usage source:** the same figure as the portal Overview: live SLASH usage
+  vs the Starlink plan's allocated data for accounts with service lines, or
+  this month's CDR usage vs the Hybrid Networks plans' data allowance
+  otherwise.
+- **Once per cycle:** each notice is sent at most once per account per
+  billing cycle, even though both apps run the check against the same
+  database. If usage jumps past several levels between checks, only the
+  highest is sent (e.g. 60% → 120% sends only the 100% "allowance used"
+  notice). Nothing further is sent after the 100% notice in that cycle.
+- **When it runs:** 90 seconds after each app starts, then every 30 minutes,
+  plus a catch-up when the admin dashboard is opened (for apps Passenger
+  had put to sleep).
+- **Audit:** each send (or failed send, retried up to 3 times) appears in
+  the customer's Activity tab in the admin portal and in the `usagealerts`
+  collection.
+- **On first deploy:** customers already past a level get that one notice
+  (e.g. an account at 60% gets the 50% notice) shortly after start-up.
+
+To turn the feature off, set `DISABLE_USAGE_ALERTS=true` on **both** apps.

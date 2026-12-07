@@ -1,6 +1,6 @@
 import "server-only";
 import type { Types } from "mongoose";
-import type { CustomerRow } from "@/lib/types/admin";
+import type { AccountPlanRow, CustomerRow } from "@/lib/types/admin";
 
 const GB = 1_000_000_000;
 const toGB = (bytes: number | null | undefined) => Math.round(((bytes ?? 0) / GB) * 100) / 100;
@@ -48,7 +48,12 @@ export function toCustomerRow(
   c: ProfileLean,
   extras: {
     accountNumbers: string[];
+    /** Newest active plan on the first account. */
     plan?: { planId: string; planName: string; staticIp: string } | null;
+    /** Every active plan on the first account, oldest first. */
+    firstAccountPlans?: AccountPlanRow[];
+    /** Every active plan across the customer's accounts. */
+    planNames?: string[];
     usage?: UsageLean | null;
     /** The first Customer Account's vessels and kit serials / ICCIDs. */
     starlinkVesselIds?: string[];
@@ -98,6 +103,8 @@ export function toCustomerRow(
     planId: extras.plan?.planId ?? "",
     planName: extras.plan?.planName ?? "",
     staticIp: extras.plan?.staticIp ?? "",
+    firstAccountPlans: extras.firstAccountPlans ?? [],
+    planNames: extras.planNames ?? (extras.plan ? [extras.plan.planName] : []),
     usage: usage
       ? {
           volumeDataGB: toGB(usage.volumeDataBytes),

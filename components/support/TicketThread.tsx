@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Avatar } from "@/components/ui/Avatar";
 import { replyTicketAction } from "@/lib/actions/support";
 import type { ActionState } from "@/lib/actions/customers";
+import { usePortalReadOnly, PREVIEW_DISABLED_TITLE } from "@/components/portal/PortalPreviewContext";
 import { formatDateTime } from "@/lib/utils/format";
 import type { TicketDetail } from "@/lib/types/support";
 
@@ -21,8 +22,10 @@ const STATUS_TONE: Record<TicketDetail["status"], "blue" | "amber" | "green" | "
 
 function SubmitButton() {
   const { pending } = useFormStatus();
+  // Only true inside the customer portal during an admin preview.
+  const readOnly = usePortalReadOnly();
   return (
-    <Button type="submit" size="sm" loading={pending}>
+    <Button type="submit" size="sm" loading={pending} disabled={readOnly} title={readOnly ? PREVIEW_DISABLED_TITLE : undefined}>
       Send Reply
     </Button>
   );

@@ -27,6 +27,8 @@ import type {
 } from "@/lib/types/admin";
 import type { TicketRow } from "@/lib/types/support";
 import { toPlanOption } from "@/lib/plans/options";
+import { listVessels } from "@/lib/starlink/vessels";
+import { normalizePlanKits } from "@/lib/plans/accountPlans";
 import { planMonthlyTotal } from "@/lib/plans/pricing";
 
 export const metadata: Metadata = {
@@ -35,6 +37,29 @@ export const metadata: Metadata = {
 
 const GB = 1_000_000_000;
 const toGB = (bytes: number | null | undefined) => Math.round(((bytes ?? 0) / GB) * 100) / 100;
+
+type VesselInfo = { name: string; kits: string[] };
+
+/**
+ * Starlink vessel names and the kit serials on each, keyed by vessel id. The name follows the rest
+ * of the admin (service-line nickname, else vessel name). Empty when nothing is linked or the SLASH
+ * API can't be reached, so the page still renders with short vessel ids instead.
+ */
+async function loadVesselInfo(needed: boolean): Promise<Map<string, VesselInfo>> {
+  if (!needed) return new Map();
+  try {
+    const vessels = await listVessels();
+    return new Map(
+      vessels.map((v) => [
+        v.vesselId,
+        { name: v.serviceLineNickname || v.vesselName, kits: v.userTerminals.map((t) => t.kitSerialNumber).filter(Boolean) },
+      ])
+    );
+  } catch (err) {
+    console.error("[admin] customer detail: Starlink vessel names unavailable:", err);
+    return new Map();
+  }
+}
 
 export default async function CustomerDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -62,13 +87,22 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
   ]);
 
   const accountNumberById = new Map(accounts.map((a) => [a._id.toString(), a.accountNumber]));
+  const accountKitsById = new Map(accounts.map((a) => [a._id.toString(), a.iccids ?? []]));
   const accountLabel = (accountId: unknown) => (accountId ? (accountNumberById.get(String(accountId)) ?? "") : "");
 
-  const activeSubByAccount = new Map<string, (typeof subs)[number]>();
-  for (const s of subs) {
-    if (s.status === "ACTIVE" && s.customerAccount && !activeSubByAccount.has(s.customerAccount.toString())) {
-      activeSubByAccount.set(s.customerAccount.toString(), s);
-    }
+  type PopulatedPlan = {
+    _id: { toString(): string };
+    name: string;
+    monthlyPrice: number;
+    additionalCost?: number | null;
+    currency?: string | null;
+  };
+  // Every active plan per account, oldest first (subs is sorted newest first).
+  const activeSubsByAccount = new Map<string, (typeof subs)[number][]>();
+  for (const s of [...subs].reverse()) {
+    if (s.status !== "ACTIVE" || !s.customerAccount || !s.plan) continue;
+    const key = s.customerAccount.toString();
+    activeSubsByAccount.set(key, [...(activeSubsByAccount.get(key) ?? []), s]);
   }
   const invoiceCountByAccount = new Map<string, number>();
   for (const inv of invoices) {
@@ -76,23 +110,45 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
     if (key) invoiceCountByAccount.set(key, (invoiceCountByAccount.get(key) ?? 0) + 1);
   }
 
+  const vesselInfo = await loadVesselInfo(accounts.some((a) => (a.starlinkVesselIds ?? []).length > 0));
+
   const accountRows: CustomerAccountRow[] = accounts.map((a) => {
-    const sub = activeSubByAccount.get(a._id.toString());
-    const plan = sub?.plan as unknown as { _id: { toString(): string }; name: string } | null;
+    const plans = (activeSubsByAccount.get(a._id.toString()) ?? []).map((s) => {
+      const plan = s.plan as unknown as PopulatedPlan;
+      return {
+        subscriptionId: s._id.toString(),
+        planId: plan._id.toString(),
+        planName: plan.name,
+        monthlyPrice: planMonthlyTotal(plan),
+        currency: plan.currency ?? "USD",
+        staticIp: s.staticIp ?? "",
+        // Older plans stored every kit; show those as "all kits".
+        kits: normalizePlanKits(s.terminalIds ?? [], a.iccids ?? []),
+      };
+    });
+    // Put each of the account's kits next to the vessel it is on; the rest are listed after.
+    const kits = a.iccids ?? [];
+    const placed = new Set<string>();
+    const linkedVessels = (a.starlinkVesselIds ?? []).map((vesselId) => {
+      const info = vesselInfo.get(vesselId);
+      const onVessel = info ? kits.filter((k) => info.kits.includes(k) && !placed.has(k)) : [];
+      onVessel.forEach((k) => placed.add(k));
+      return { vesselId, name: info?.name || null, kits: onVessel };
+    });
     return {
       id: a._id.toString(),
       accountNumber: a.accountNumber,
       name: a.name ?? "",
       status: a.status ?? "ACTIVE",
       starlinkVesselIds: a.starlinkVesselIds ?? [],
+      linkedVessels,
+      otherKits: kits.filter((k) => !placed.has(k)),
       slashAccountNumber: a.slashAccountNumber ?? "",
       iccids: a.iccids ?? [],
       cardName: a.cardName ?? "",
       allowedProductCodes: a.allowedProductCodes ?? [],
       notes: a.notes ?? "",
-      planId: plan?._id.toString() ?? "",
-      planName: plan?.name ?? "",
-      staticIp: sub?.staticIp ?? "",
+      plans,
       invoiceCount: invoiceCountByAccount.get(a._id.toString()) ?? 0,
       createdAt: (a.createdAt as Date | undefined)?.toISOString() ?? "",
     };
@@ -117,8 +173,10 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
   });
   const portalUsers: PortalUserRow[] = [toPortalUser(customer, true), ...extraUsers.map((u) => toPortalUser(u, false))];
 
-  const firstAccountSub = accounts[0] ? activeSubByAccount.get(accounts[0]._id.toString()) : undefined;
-  const firstPlan = firstAccountSub?.plan as unknown as { _id: { toString(): string }; name: string } | null;
+  // The Edit Customer form manages the first account's newest plan.
+  const firstAccountSubs = accounts[0] ? (activeSubsByAccount.get(accounts[0]._id.toString()) ?? []) : [];
+  const firstAccountSub = firstAccountSubs.at(-1);
+  const firstPlan = firstAccountSub?.plan as unknown as PopulatedPlan | undefined;
   const currentPeriod = (() => {
     const d = new Date();
     return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -128,6 +186,8 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
     ...toCustomerRow(customer, {
       accountNumbers: accounts.map((a) => a.accountNumber),
       plan: firstPlan ? { planId: firstPlan._id.toString(), planName: firstPlan.name, staticIp: firstAccountSub?.staticIp ?? "" } : null,
+      firstAccountPlans: accountRows[0]?.plans ?? [],
+      planNames: accountRows.flatMap((a) => a.plans.map((p) => p.planName)),
       usage: usageRecords.find((u) => u.periodMonth === currentPeriod) ?? null,
       starlinkVesselIds: accounts[0]?.starlinkVesselIds ?? [],
       iccids: accounts[0]?.iccids ?? [],
@@ -146,7 +206,11 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
         startDate: (s.startDate as Date | undefined)?.toISOString() ?? "",
         endDate: s.endDate ? (s.endDate as Date).toISOString() : null,
         staticIp: s.staticIp ?? "",
-        terminalIds: s.terminalIds ?? [],
+        // Active plans read against the account's current kits; ended ones keep what they covered.
+        terminalIds:
+          s.status === "ACTIVE" && s.customerAccount
+            ? normalizePlanKits(s.terminalIds ?? [], accountKitsById.get(s.customerAccount.toString()) ?? [])
+            : (s.terminalIds ?? []),
       })
     ),
   };

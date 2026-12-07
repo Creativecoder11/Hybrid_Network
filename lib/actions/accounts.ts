@@ -6,7 +6,6 @@ import { connectDB } from "@/lib/db/connect";
 import { User, CUSTOMER_PROFILE_FILTER } from "@/models/User";
 import { CustomerAccount, normalizeAccountNumber } from "@/models/CustomerAccount";
 import { Subscription } from "@/models/Subscription";
-import { ServicePlan } from "@/models/ServicePlan";
 import { Invoice } from "@/models/Invoice";
 import { UsageRecord } from "@/models/UsageRecord";
 import { CdrRecord } from "@/models/CdrRecord";
@@ -14,7 +13,8 @@ import { CdrChargeRecord } from "@/models/CdrChargeRecord";
 import { ActivityLog } from "@/models/ActivityLog";
 import { getAuthorizedUser } from "@/lib/auth/dal";
 import { validateVesselIds } from "@/lib/accounts/vessels";
-import { customerAccountSchema, parseList } from "@/lib/validations/account";
+import { customerAccountSchema, parseList, readPlanRows } from "@/lib/validations/account";
+import { applyPlanSync, preparePlanSync, type PreparedPlanSync } from "@/lib/plans/syncAccountPlans";
 import type { ActionState } from "@/lib/actions/customers";
 
 // Admin management of Customer Accounts (the account number = the Customer
@@ -37,36 +37,10 @@ function readForm(formData: FormData) {
     cardName: str(formData, "cardName"),
     allowedProductCodes: parseList(str(formData, "allowedProductCodes")),
     notes: str(formData, "notes"),
-    planId: str(formData, "planId") || null,
-    staticIp: str(formData, "staticIp"),
+    // The Service Plans list: one set of these fields per plan row, in order.
+    plansSubmitted: formData.get("plansSubmitted") === "1",
+    plans: readPlanRows(formData),
   };
-}
-
-async function syncSubscription(accountId: mongoose.Types.ObjectId, customerId: string, planId: string | null, staticIp: string, adminId: string) {
-  if (!planId) return;
-  if (!mongoose.isValidObjectId(planId) || !(await ServicePlan.exists({ _id: planId }))) return;
-  const active = await Subscription.findOne({ customerAccount: accountId, status: "ACTIVE" }).sort({ createdAt: -1 });
-  if (active && active.plan.toString() === planId) {
-    if (active.staticIp !== staticIp) {
-      active.staticIp = staticIp;
-      await active.save();
-    }
-    return;
-  }
-  if (active) {
-    await ActivityLog.create({
-      actor: adminId,
-      targetCustomer: customerId,
-      targetAccount: accountId,
-      action: "PLAN_CHANGED",
-      meta: { from: active.plan.toString(), to: planId },
-    });
-    active.plan = planId as unknown as typeof active.plan;
-    active.staticIp = staticIp;
-    await active.save();
-    return;
-  }
-  await Subscription.create({ customer: customerId, customerAccount: accountId, plan: planId, status: "ACTIVE", staticIp });
 }
 
 export async function saveCustomerAccountAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -92,6 +66,13 @@ export async function saveCustomerAccountAction(_prev: ActionState, formData: Fo
 
   const vesselError = await validateVesselIds(data.starlinkVesselIds, data.id);
   if (vesselError) return { error: vesselError };
+
+  let planSync: PreparedPlanSync | null = null;
+  if (data.plansSubmitted) {
+    const prepared = await preparePlanSync(data.id ?? null, data.plans, data.iccids);
+    if ("error" in prepared) return { error: prepared.error };
+    planSync = prepared;
+  }
 
   const fields = {
     accountNumber: data.accountNumber,
@@ -130,7 +111,7 @@ export async function saveCustomerAccountAction(_prev: ActionState, formData: Fo
     });
   }
 
-  await syncSubscription(account._id, data.customerId, data.planId ?? null, data.staticIp, admin.id);
+  if (planSync) await applyPlanSync(account._id, data.customerId, planSync, admin.id);
 
   revalidatePath(`/admin/customers/${data.customerId}`);
   revalidatePath("/admin/customers");

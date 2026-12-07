@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { NewTicketModal } from "@/components/portal/NewTicketModal";
+import { usePortalReadOnly, PREVIEW_DISABLED_TITLE } from "@/components/portal/PortalPreviewContext";
 import { formatDateTime } from "@/lib/utils/format";
 import type { TicketRow } from "@/lib/types/support";
 
@@ -19,6 +20,7 @@ const STATUS_TONE: Record<TicketRow["status"], "blue" | "amber" | "green" | "neu
 };
 
 export function PortalSupportClient({ tickets }: { tickets: TicketRow[] }) {
+  const readOnly = usePortalReadOnly();
   const [modalOpen, setModalOpen] = useState(false);
 
   return (
@@ -28,7 +30,11 @@ export function PortalSupportClient({ tickets }: { tickets: TicketRow[] }) {
           <p className="text-xl font-bold text-text-primary">Support</p>
           <p className="text-sm text-text-muted">Get help from our team.</p>
         </div>
-        <Button onClick={() => setModalOpen(true)}>
+        <Button
+          onClick={() => setModalOpen(true)}
+          disabled={readOnly}
+          title={readOnly ? PREVIEW_DISABLED_TITLE : undefined}
+        >
           <Plus className="size-4" />
           New Ticket
         </Button>
@@ -39,7 +45,12 @@ export function PortalSupportClient({ tickets }: { tickets: TicketRow[] }) {
           icon={LifeBuoy}
           title="No support tickets yet"
           action={
-            <Button size="sm" onClick={() => setModalOpen(true)}>
+            <Button
+              size="sm"
+              onClick={() => setModalOpen(true)}
+              disabled={readOnly}
+              title={readOnly ? PREVIEW_DISABLED_TITLE : undefined}
+            >
               <Plus className="size-4" />
               New Ticket
             </Button>

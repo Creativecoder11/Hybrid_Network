@@ -9,8 +9,10 @@ import { UsageRecord } from "@/models/UsageRecord";
 import { getCurrentUser } from "@/lib/auth/dal";
 import { CustomersPageClient } from "@/components/admin/CustomersPageClient";
 import { toCustomerRow, escapeRegex } from "@/lib/admin/customerRows";
-import type { CustomerRow, PlanOption } from "@/lib/types/admin";
+import type { AccountPlanRow, CustomerRow, PlanOption } from "@/lib/types/admin";
 import { toPlanOption } from "@/lib/plans/options";
+import { planMonthlyTotal } from "@/lib/plans/pricing";
+import { normalizePlanKits } from "@/lib/plans/accountPlans";
 
 export const metadata: Metadata = {
   title: "Customers | Hybrid Networks Admin",
@@ -85,15 +87,38 @@ export default async function CustomersPage({
     if (!firstAccountByCustomer.has(key)) firstAccountByCustomer.set(key, a);
   }
 
-  const subByCustomer = new Map<string, { planId: string; planName: string; staticIp: string }>();
+  // subs is oldest first. Every active plan's name per customer; and for the first
+  // account (the one the Edit Customer form manages) its newest plan and full plan list.
+  const planNamesByCustomer = new Map<string, string[]>();
+  const firstAccountPlan = new Map<string, { planId: string; planName: string; staticIp: string }>();
+  const firstAccountPlans = new Map<string, AccountPlanRow[]>();
   for (const s of subs) {
-    const plan = s.plan as unknown as { _id: string; name: string } | null;
-    if (plan && !subByCustomer.has(s.customer.toString())) {
-      subByCustomer.set(s.customer.toString(), {
-        planId: plan._id.toString(),
-        planName: plan.name,
-        staticIp: s.staticIp ?? "",
-      });
+    const plan = s.plan as unknown as {
+      _id: string;
+      name: string;
+      monthlyPrice?: number;
+      additionalCost?: number;
+      currency?: string;
+    } | null;
+    if (!plan) continue;
+    const key = s.customer.toString();
+    planNamesByCustomer.set(key, [...(planNamesByCustomer.get(key) ?? []), plan.name]);
+    const firstAccount = firstAccountByCustomer.get(key);
+    if (s.customerAccount && firstAccount?._id.toString() === s.customerAccount.toString()) {
+      firstAccountPlan.set(key, { planId: plan._id.toString(), planName: plan.name, staticIp: s.staticIp ?? "" });
+      firstAccountPlans.set(key, [
+        ...(firstAccountPlans.get(key) ?? []),
+        {
+          subscriptionId: s._id.toString(),
+          planId: plan._id.toString(),
+          planName: plan.name,
+          monthlyPrice: planMonthlyTotal(plan),
+          currency: plan.currency ?? "USD",
+          staticIp: s.staticIp ?? "",
+          // Older plans stored every kit; show those as "all kits".
+          kits: normalizePlanKits(s.terminalIds ?? [], firstAccount.iccids ?? []),
+        },
+      ]);
     }
   }
 
@@ -105,7 +130,9 @@ export default async function CustomersPage({
   const rows: CustomerRow[] = customers.map((c) =>
     toCustomerRow(c, {
       accountNumbers: accountsByCustomer.get(c._id.toString()) ?? [],
-      plan: subByCustomer.get(c._id.toString()) ?? null,
+      plan: firstAccountPlan.get(c._id.toString()) ?? null,
+      firstAccountPlans: firstAccountPlans.get(c._id.toString()) ?? [],
+      planNames: planNamesByCustomer.get(c._id.toString()) ?? [],
       usage: usageByCustomer.get(c._id.toString()) ?? null,
       starlinkVesselIds: firstAccountByCustomer.get(c._id.toString())?.starlinkVesselIds ?? [],
       iccids: firstAccountByCustomer.get(c._id.toString())?.iccids ?? [],

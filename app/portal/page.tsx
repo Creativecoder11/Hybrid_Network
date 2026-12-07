@@ -3,7 +3,7 @@ import { connectDB } from "@/lib/db/connect";
 import { ActivityLog } from "@/models/ActivityLog";
 import { getPortalContext } from "@/lib/accounts/access";
 import { syncOverdueStatuses } from "@/lib/billing/statusSync";
-import { getActivePlanInfo, getUsageForPeriod, getServiceLinePlans, currentPeriodMonth } from "@/lib/portal/data";
+import { getActivePlans, getUsageForPeriod, getServiceLinePlans, currentPeriodMonth } from "@/lib/portal/data";
 import { getPaymentInfo, listAccountInvoices } from "@/lib/portal/billing";
 import { listTerminals } from "@/lib/terminals/service";
 import { OverviewClient } from "@/components/portal/OverviewClient";
@@ -30,8 +30,8 @@ export default async function PortalOverviewPage({
   await syncOverdueStatuses();
   await connectDB();
 
-  const [plan, usage, payment, latestBills, activityRaw, terminals, serviceLines] = await Promise.all([
-    getActivePlanInfo(account.id),
+  const [plans, usage, payment, latestBills, activityRaw, terminals, serviceLines] = await Promise.all([
+    getActivePlans(account.id),
     getUsageForPeriod(account.id, periodMonth),
     getPaymentInfo(account),
     listAccountInvoices(account, { limit: 5 }),
@@ -39,7 +39,10 @@ export default async function PortalOverviewPage({
     // company-wide.
     ActivityLog.find({
       $or: [
-        { targetAccount: account.id, action: { $in: ["INVOICE_SENT", "INVOICE_PAID", "PLAN_CHANGED"] } },
+        {
+          targetAccount: account.id,
+          action: { $in: ["INVOICE_SENT", "INVOICE_PAID", "PLAN_CHANGED", "PLAN_ADDED", "PLAN_REMOVED"] },
+        },
         { targetCustomer: ctx.profile.id, action: { $in: ["TICKET_CREATED", "TICKET_REPLIED", "TICKET_STATUS_CHANGED"] } },
       ],
     })
@@ -92,7 +95,7 @@ export default async function PortalOverviewPage({
       customerName={ctx.user.name}
       accountNumber={account.accountNumber}
       payment={payment}
-      plan={plan}
+      plans={plans}
       usage={usage}
       liveUsage={liveUsage}
       periodMonth={periodMonth}

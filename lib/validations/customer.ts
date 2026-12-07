@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ACCOUNT_TYPES } from "@/models/User";
-import { accountNumberField } from "@/lib/validations/account";
+import { accountNumberField, accountPlansField } from "@/lib/validations/account";
 
 export const networkInfoSchema = z.object({
   originNumber: z.string().optional().default(""),
@@ -47,13 +47,18 @@ export const createCustomerSchema = z.object({
 
   network: networkInfoSchema.optional(),
 
-  planId: z.string().trim().min(1, "Service plan is required"),
-  staticIp: z.string().optional().default(""),
+  // Service plans of the first Customer Account (at least one), each with its
+  // static IP and the kits it covers.
+  plans: accountPlansField.min(1, "Add at least one service plan for the first account."),
 });
 export type CreateCustomerInput = z.infer<typeof createCustomerSchema>;
 
 export const updateCustomerSchema = createCustomerSchema.extend({
   id: z.string().min(1),
+  /** Set when the form sent the first account's plan list; without it those plans are left alone. */
+  plansSubmitted: z.boolean().default(false),
+  // Editing may remove every plan, as the Accounts tab can.
+  plans: accountPlansField.default([]),
   status: z.enum(["ACTIVE", "SUSPENDED", "INVITED"]).optional(),
 });
 export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;

@@ -8,6 +8,7 @@ import { User } from "@/models/User";
 import { ActivityLog } from "@/models/ActivityLog";
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { getCurrentUser } from "@/lib/auth/dal";
+import { previewReadOnlyError } from "@/lib/auth/previewRules";
 import { changePasswordSchema } from "@/lib/validations/profile";
 import type { ActionState } from "@/lib/actions/customers";
 
@@ -21,6 +22,8 @@ export async function changePasswordAction(
 ): Promise<ActionState> {
   const user = await getCurrentUser();
   if (!user) return { error: "You're not authorized to perform this action." };
+  const readOnly = previewReadOnlyError(user);
+  if (readOnly) return readOnly;
 
   const parsed = changePasswordSchema.safeParse({
     currentPassword: str(formData, "currentPassword"),
@@ -53,6 +56,8 @@ export async function updateAvatarAction(
 ): Promise<ActionState & { avatarUrl?: string }> {
   const user = await getCurrentUser();
   if (!user) return { error: "You're not authorized to perform this action." };
+  const readOnly = previewReadOnlyError(user);
+  if (readOnly) return readOnly;
 
   const file = formData.get("avatar") as File | null;
   if (!file || file.size === 0) {
@@ -112,6 +117,8 @@ export async function updateAvatarAction(
 export async function removeAvatarAction(): Promise<ActionState> {
   const user = await getCurrentUser();
   if (!user) return { error: "You're not authorized to perform this action." };
+  const readOnly = previewReadOnlyError(user);
+  if (readOnly) return readOnly;
 
   await connectDB();
   const existingUser = await User.findById(user.id).select("avatarUrl").lean();

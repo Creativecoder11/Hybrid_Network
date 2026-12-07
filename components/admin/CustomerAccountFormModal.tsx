@@ -9,8 +9,8 @@ import { Label } from "@/components/ui/Label";
 import { Button } from "@/components/ui/Button";
 import { saveCustomerAccountAction } from "@/lib/actions/accounts";
 import { listSelectableTerminalsAction, type SelectableTerminalOption } from "@/lib/actions/terminals";
-import { formatCurrency } from "@/lib/utils/format";
 import { useActivePlanOptions } from "@/lib/hooks/useActivePlanOptions";
+import { AccountPlansEditor } from "@/components/admin/AccountPlansEditor";
 import {
   LinkedTerminalsPicker,
   addToList,
@@ -83,6 +83,12 @@ export function CustomerAccountFormModal({
     if (state?.success) onClose();
   }, [state, onClose]);
 
+  /** Ship name for a kit on this account, from the Starlink terminal list. */
+  function kitLabel(kit: string): string | null {
+    const t = terminals.find((x) => terminalKit(x) === kit || x.iccid === kit);
+    return t && t.displayName !== t.serialNumber ? t.displayName : null;
+  }
+
   return (
     <Modal
       open
@@ -124,19 +130,20 @@ export function CustomerAccountFormModal({
               <option value="CLOSED">Closed (CDR rows become unallocated)</option>
             </Select>
           </Field>
-          <Field label="Service Plan">
-            <Select name="planId" defaultValue={account?.planId ?? ""}>
-              <option value="">-- No plan --</option>
-              {activePlans.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({formatCurrency(p.monthlyPrice, p.currency)}/mo)
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Static IP">
-            <Input name="staticIp" defaultValue={account?.staticIp} placeholder="Optional" />
-          </Field>
+        </div>
+
+        <div>
+          <p className="mb-1 mt-2 text-xs font-bold uppercase tracking-wider text-accent-green">Service Plans</p>
+          <p className="mb-3 text-[11px] text-text-muted">
+            An account can have several plans. Each one is a separate line on the monthly bill. Removing a plan ends it;
+            past bills keep it.
+          </p>
+          <AccountPlansEditor
+            initialPlans={account?.plans ?? []}
+            plans={activePlans}
+            accountKits={splitList(iccids)}
+            kitLabel={kitLabel}
+          />
         </div>
 
         <div>

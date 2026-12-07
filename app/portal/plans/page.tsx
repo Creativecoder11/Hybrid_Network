@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Wifi, Gauge, Signal, Satellite, AlertTriangle } from "lucide-react";
 import { getPortalContext } from "@/lib/accounts/access";
-import { getActivePlanInfo, getServiceLinePlans } from "@/lib/portal/data";
+import { getActivePlans, getServiceLinePlans } from "@/lib/portal/data";
 import { Card, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { LabeledProgress } from "@/components/ui/ProgressBar";
@@ -94,7 +94,9 @@ export default async function PortalPlansPage() {
   const ctx = await getPortalContext();
   if (!ctx.account) return <NoAccountState title="My Plans" />;
 
-  const [plan, serviceLines] = await Promise.all([getActivePlanInfo(ctx.account.id), getServiceLinePlans(ctx.account)]);
+  const [plans, serviceLines] = await Promise.all([getActivePlans(ctx.account.id), getServiceLinePlans(ctx.account)]);
+  const sameCurrency = plans.every((p) => p.currency === plans[0]?.currency);
+  const plansTotal = plans.reduce((sum, p) => sum + Math.round(p.monthlyPrice * 100), 0) / 100;
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -105,12 +107,20 @@ export default async function PortalPlansPage() {
         </p>
       </div>
 
-      {!plan && serviceLines.length === 0 && (
+      {plans.length === 0 && serviceLines.length === 0 && (
         <EmptyState icon={Wifi} title="No plans on this account" description="Contact support to get connected." />
       )}
 
-      {plan && (
-        <Card>
+      {plans.length > 1 && sameCurrency && (
+        <p className="text-sm text-text-secondary">
+          {plans.length} Hybrid Networks plans ·{" "}
+          <span className="font-semibold text-text-primary">{formatCurrency(plansTotal, plans[0].currency)}</span>
+          <span className="text-text-muted"> per month in total</span>
+        </p>
+      )}
+
+      {plans.map((plan, i) => (
+        <Card key={i}>
           <CardContent className="pt-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -152,9 +162,15 @@ export default async function PortalPlansPage() {
                 <Satellite className="size-3.5" /> Since {formatDate(plan.startDate)}
               </div>
             </div>
+            {plan.terminalIds.length > 0 && (
+              <p className="mt-3 text-xs text-text-muted">
+                Covers kit{plan.terminalIds.length === 1 ? "" : "s"}:{" "}
+                <span className="font-mono text-text-secondary">{plan.terminalIds.join(", ")}</span>
+              </p>
+            )}
           </CardContent>
         </Card>
-      )}
+      ))}
 
       {serviceLines.map((line) => (
         <ServiceLineCard key={line.vesselId} line={line} />

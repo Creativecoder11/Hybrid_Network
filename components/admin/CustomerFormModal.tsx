@@ -13,8 +13,8 @@ import { Switch } from "@/components/ui/Switch";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { createCustomerAction, updateCustomerAction, type ActionState } from "@/lib/actions/customers";
 import { listSelectableTerminalsAction, type SelectableTerminalOption } from "@/lib/actions/terminals";
-import { formatCurrency } from "@/lib/utils/format";
 import { useActivePlanOptions } from "@/lib/hooks/useActivePlanOptions";
+import { AccountPlansEditor } from "@/components/admin/AccountPlansEditor";
 import {
   LinkedTerminalsPicker,
   addToList,
@@ -64,7 +64,6 @@ export function CustomerFormModal({
   const action = mode === "create" ? createCustomerAction : updateCustomerAction;
   const [state, formAction, isPending] = useActionState<ActionState, FormData>(action, undefined);
   const [status, setStatus] = useState<"ACTIVE" | "SUSPENDED" | "INVITED">(customer?.status ?? "ACTIVE");
-  const [planId, setPlanId] = useState(customer?.planId ?? "");
   const [trackingEnabled, setTrackingEnabled] = useState(customer?.trackingEnabled !== false);
   // Every vessel and kit serial / ICCID on the first account, one per line. Editing starts
   // from the full saved lists, so saving never drops a terminal the admin didn't remove.
@@ -102,6 +101,12 @@ export function CustomerFormModal({
     // IMEI and Vendor are single profile fields: fill them from the first terminal only.
     if (!imei && (term.hardwareId || term.imei)) setImei(term.hardwareId || term.imei);
     if (!vendor && term.vendor) setVendor(term.vendor);
+  }
+
+  /** Ship name for a kit, from the Starlink terminal list. */
+  function kitLabel(kit: string): string | null {
+    const t = terminals.find((x) => terminalKit(x) === kit || x.iccid === kit);
+    return t && t.displayName !== t.serialNumber ? t.displayName : null;
   }
 
   function handleRemoveTerminal(vesselId: string) {
@@ -253,7 +258,7 @@ export function CustomerFormModal({
             <SectionLabel>Customer Status</SectionLabel>
             <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface-raised p-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-text-muted">
-                Suspending the customer signs out all of its portal users. Accounts, plans and devices are managed in the
+                Suspending the customer signs out all of its portal users. Accounts other than the first are managed in the
                 customer&apos;s Accounts tab.
               </p>
               <input type="hidden" name="status" value={status} />
@@ -341,7 +346,7 @@ export function CustomerFormModal({
           </div>
         </div>
 
-        <SectionLabel>Customer Accounts &amp; Terminals</SectionLabel>
+        <SectionLabel>Customer Accounts, Terminals &amp; Plans</SectionLabel>
         <p className="-mt-2 mb-3 text-xs text-text-muted">
           The Customer Account number is the Customer Code that appears on CDR files. Add each of the first
           account&apos;s terminals below; their Starlink Vessel IDs and Kit serials are filled in automatically.
@@ -391,23 +396,22 @@ export function CustomerFormModal({
               </p>
             </Field>
           </div>
-          <Field label="Service Plan (first account)" required>
-            <Select name="planId" value={planId} onChange={(e) => setPlanId(e.target.value)} required>
-              <option value="">-- Select Plan --</option>
-              {activePlans.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({formatCurrency(p.monthlyPrice, p.currency)}/mo)
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Static IP (first account)">
-            <Input
-              name="staticIp"
-              defaultValue={customer?.staticIp ?? ""}
-              placeholder="Optional"
-            />
-          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Service Plans (first account)" required={mode === "create"}>
+              <p className="mb-2 text-[11px] text-text-muted">
+                Add one or more plans, like terminals. Each plan is its own line on the monthly bill and covers all of
+                the account&apos;s kits unless you narrow it under &ldquo;Covers&rdquo;.
+                {mode === "edit" && " Removing a plan ends it; past bills keep it."}
+              </p>
+              <AccountPlansEditor
+                initialPlans={customer?.firstAccountPlans ?? []}
+                plans={activePlans}
+                accountKits={splitList(iccidsText)}
+                kitLabel={kitLabel}
+                minRows={mode === "create" ? 1 : 0}
+              />
+            </Field>
+          </div>
         </div>
 
         <SectionLabel>Network Information</SectionLabel>

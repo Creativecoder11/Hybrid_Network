@@ -26,7 +26,8 @@ export default async function PortalTicketDetailPage({ params }: { params: Promi
     .lean();
   if (!ticket || ticket.customer.toString() !== user.customerProfileId) notFound();
 
-  if (ticket.customerUnread) {
+  // An admin previewing the portal must not mark the customer's replies as read.
+  if (ticket.customerUnread && !user.impersonation) {
     await markTicketCustomerRead(ticket._id.toString(), user.customerProfileId);
   }
 

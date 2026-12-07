@@ -16,14 +16,14 @@ import { CustomerAccount } from "@/models/CustomerAccount";
 import { getAuthorizedUser } from "@/lib/auth/dal";
 import { generateInvoiceNumber } from "@/lib/utils/ids";
 import { computeInvoiceLineItems } from "@/lib/billing/calc";
-import { roundCurrency } from "@/lib/billing/money";
+import { fromCents, roundCurrency, toCents } from "@/lib/billing/money";
+import { billLinesForAmount, planLineItems, type BillablePlan } from "@/lib/billing/planLines";
 import { emailInvoiceToCustomer, InvoiceEmailError } from "@/lib/billing/emailInvoice";
 import { describeMailError, sendMail } from "@/lib/email/mailer";
 import { invoiceReminderEmailHtml } from "@/emails/templates";
 import { formatCurrency, formatDate } from "@/lib/utils/format";
 import { createInvoiceSchema, markPaidSchema, updateInvoiceSchema } from "@/lib/validations/invoice";
 import type { ActionState } from "@/lib/actions/customers";
-import { planMonthlyTotal } from "@/lib/plans/pricing";
 
 function str(formData: FormData, key: string): string {
   return String(formData.get(key) ?? "").trim();
@@ -82,68 +82,64 @@ export async function createInvoiceAction(
     return { error: accounts.length === 0 ? "This customer has no Customer Account to bill." : "Choose which Customer Account to bill." };
   }
 
-  const subscription = await Subscription.findOne({
-    customerAccount: account._id,
-    status: "ACTIVE",
-  }).sort({ createdAt: -1 });
-  if (!subscription) return { error: `Account ${account.accountNumber} has no active subscription to bill.` };
+  // Every active plan on the account goes on the bill, oldest first.
+  const subscriptions = await Subscription.find({ customerAccount: account._id, status: "ACTIVE" }).sort({ createdAt: 1 });
+  if (subscriptions.length === 0) return { error: `Account ${account.accountNumber} has no active subscription to bill.` };
 
-  const plan = await ServicePlan.findById(subscription.plan);
-  if (!plan) return { error: "The account's plan could not be found." };
+  const planDocs = await ServicePlan.find({ _id: { $in: subscriptions.map((s) => s.plan) } });
+  const planById = new Map(planDocs.map((p) => [p._id.toString(), p]));
+  const plans = subscriptions.map((s) => planById.get(s.plan.toString()));
+  if (plans.some((p) => !p)) return { error: "One of the account's plans could not be found." };
+  const activePlans = plans as NonNullable<(typeof plans)[number]>[];
+
+  const currencies = new Set(activePlans.map((p) => (p.currency || "USD").toUpperCase()));
+  if (currencies.size > 1) {
+    return {
+      error: `Account ${account.accountNumber} has plans in different currencies (${Array.from(currencies).join(", ")}), so they can't go on one bill. Edit the account so all its plans share one currency.`,
+    };
+  }
+  const plan = activePlans[0];
+  const billablePlans: BillablePlan[] = activePlans.map((p) => ({
+    planId: p._id.toString(),
+    name: p.name,
+    monthlyPrice: p.monthlyPrice,
+    additionalCost: p.additionalCost ?? 0,
+    additionalCostLabel: p.additionalCostLabel ?? "",
+  }));
 
   const usage = await UsageRecord.findOne({ customerAccount: account._id, periodMonth: parsed.data.periodMonth });
-
-  const additionalCost = plan.additionalCost ?? 0;
-  const additionalCostLabel = plan.additionalCostLabel || "Additional Cost";
-  const planTotal = planMonthlyTotal(plan);
 
   const { lineItems, subtotal } =
     parsed.data.amount !== undefined
       ? {
-          // The amount is pre-filled with base price + additional cost. When the admin
-          // kept it unchanged, show the two as separate lines on the invoice.
-          lineItems:
-            additionalCost > 0 && parsed.data.amount === planTotal
-              ? [
-                  {
-                    description: `${plan.name} — Monthly Subscription`,
-                    quantity: 1,
-                    unit: "month",
-                    unitPrice: plan.monthlyPrice,
-                    amount: plan.monthlyPrice,
-                  },
-                  {
-                    description: additionalCostLabel,
-                    quantity: 1,
-                    unit: "month",
-                    unitPrice: additionalCost,
-                    amount: additionalCost,
-                  },
-                ]
-              : [
-                  {
-                    description: `${plan.name} — Monthly Subscription`,
-                    quantity: 1,
-                    unit: "month",
-                    unitPrice: parsed.data.amount,
-                    amount: parsed.data.amount,
-                  },
-                ],
+          // The amount is pre-filled with every plan's price + additional cost. When
+          // the admin kept it unchanged, each plan and fee gets its own line.
+          lineItems: billLinesForAmount(billablePlans, parsed.data.amount),
           subtotal: parsed.data.amount,
         }
-      : computeInvoiceLineItems({
-          planName: plan.name,
-          monthlyPrice: plan.monthlyPrice,
-          additionalCost,
-          additionalCostLabel,
-          dataAllowanceGB: plan.dataAllowanceGB ?? null,
-          voiceMinutes: plan.voiceMinutes ?? null,
-          overageRatePerGB: plan.overageRatePerGB ?? 0,
-          overageRatePerMin: plan.overageRatePerMin ?? 0,
-          usedDataBytes: usage?.volumeDataBytes ?? 0,
-          usedVoiceMin: usage?.volumeMin ?? 0,
-          extraLineItems: parsed.data.extraLineItems,
-        });
+      : activePlans.length === 1
+        ? computeInvoiceLineItems({
+            planName: plan.name,
+            monthlyPrice: plan.monthlyPrice,
+            additionalCost: plan.additionalCost ?? 0,
+            additionalCostLabel: plan.additionalCostLabel || "Additional Cost",
+            dataAllowanceGB: plan.dataAllowanceGB ?? null,
+            voiceMinutes: plan.voiceMinutes ?? null,
+            overageRatePerGB: plan.overageRatePerGB ?? 0,
+            overageRatePerMin: plan.overageRatePerMin ?? 0,
+            usedDataBytes: usage?.volumeDataBytes ?? 0,
+            usedVoiceMin: usage?.volumeMin ?? 0,
+            extraLineItems: parsed.data.extraLineItems,
+          })
+        : // Usage is recorded per account, not per plan, so with several plans no
+          // overage is worked out automatically; add it as an extra line if needed.
+          (() => {
+            const items = [
+              ...planLineItems(billablePlans),
+              ...parsed.data.extraLineItems.map((li) => ({ ...li, amount: roundCurrency(li.quantity * li.unitPrice) })),
+            ];
+            return { lineItems: items, subtotal: fromCents(items.reduce((sum, li) => sum + toCents(li.amount), 0)) };
+          })();
 
   const settings = await Settings.findOne({ key: "GLOBAL" });
   const taxRate = parsed.data.taxRate ?? settings?.taxRate ?? 0;
@@ -158,7 +154,8 @@ export async function createInvoiceAction(
     customer: customer._id,
     customerAccount: account._id,
     accountNumber: account.accountNumber,
-    subscription: subscription._id,
+    // First plan's subscription; the line items list every plan billed.
+    subscription: subscriptions[0]._id,
     periodMonth: parsed.data.periodMonth,
     issueDate: new Date(),
     dueDate: new Date(parsed.data.dueDate),

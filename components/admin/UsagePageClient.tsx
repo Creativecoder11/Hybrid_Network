@@ -28,7 +28,18 @@ export function UsagePageClient({ terminals, fleet }: { terminals: TerminalRecor
   const chartData = [...terminals]
     .sort((a, b) => b.planBilling.monthlyUsageGB - a.planBilling.monthlyUsageGB)
     .slice(0, 10)
-    .map((t) => ({ name: t.identification.serialNumber, gb: Math.round(t.planBilling.monthlyUsageGB * 10) / 10 }));
+    .map((t) => ({
+      name: t.identification.serialNumber,
+      ship: t.activation.displayName,
+      gb: Math.round(t.planBilling.monthlyUsageGB * 10) / 10,
+    }));
+
+  // Tooltip heading: "Ship Name · KIT-SERIAL", or just the serial when the
+  // terminal has no vessel name from SLASH.
+  const tooltipLabel = (label: unknown, payload: readonly { payload?: { ship?: string | null } }[]) => {
+    const ship = payload?.[0]?.payload?.ship;
+    return ship ? `${ship} · ${String(label)}` : String(label);
+  };
 
   return (
     <div className="space-y-6">
@@ -98,6 +109,7 @@ export function UsagePageClient({ terminals, fleet }: { terminals: TerminalRecor
                     contentStyle={{ background: "#161B22", border: "1px solid #232A33", borderRadius: 8, fontSize: 12 }}
                     labelStyle={{ color: "#F3F4F6" }}
                     formatter={(value) => [`${value} GB`, "Usage"]}
+                    labelFormatter={tooltipLabel}
                   />
                   <Bar dataKey="gb" fill="#3b82f6" radius={[4, 4, 0, 0]} isAnimationActive={false} />
                 </BarChart>
@@ -116,6 +128,7 @@ export function UsagePageClient({ terminals, fleet }: { terminals: TerminalRecor
                     contentStyle={{ background: "#161B22", border: "1px solid #232A33", borderRadius: 8, fontSize: 12 }}
                     labelStyle={{ color: "#F3F4F6" }}
                     formatter={(value) => [`${value} GB`, "Usage"]}
+                    labelFormatter={tooltipLabel}
                   />
                   <Area
                     type="monotone"
@@ -140,6 +153,7 @@ export function UsagePageClient({ terminals, fleet }: { terminals: TerminalRecor
           <Table>
             <THead>
               <TR>
+                <TH>Ship Name</TH>
                 <TH>Terminal</TH>
                 <TH>Customer</TH>
                 <TH>Used</TH>
@@ -152,7 +166,10 @@ export function UsagePageClient({ terminals, fleet }: { terminals: TerminalRecor
                 const allowance = t.planBilling.planAllowanceGB;
                 return (
                   <TR key={t.id}>
-                    <TD className="font-medium text-text-primary">{t.identification.serialNumber}</TD>
+                    <TD className="font-medium text-text-primary">
+                      {t.activation.displayName ?? <span className="font-normal text-text-muted">Not available</span>}
+                    </TD>
+                    <TD className="font-mono text-xs text-accent-green">{t.identification.serialNumber}</TD>
                     <TD>{t.activation.assignedCustomerName ?? <span className="text-text-muted">Unassigned</span>}</TD>
                     <TD>{formatGB(t.usage.totalBytes)}</TD>
                     <TD>{allowance ? `${allowance} GB` : "Unlimited"}</TD>

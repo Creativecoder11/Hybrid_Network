@@ -1,6 +1,8 @@
 import "server-only";
 import { connectDB } from "@/lib/db/connect";
 import { Subscription } from "@/models/Subscription";
+import { CustomerAccount } from "@/models/CustomerAccount";
+import { normalizePlanKits } from "@/lib/plans/accountPlans";
 import { UsageRecord } from "@/models/UsageRecord";
 import { getVessel } from "@/lib/starlink/vessels";
 import { getVesselServicePlan } from "@/lib/starlink/service-plans";
@@ -39,14 +41,22 @@ export function dayOfMonthOrFull(periodMonth: string): number {
   return isCurrentMonth ? now.getDate() : daysInMonth(periodMonth);
 }
 
-/** Hybrid Networks subscription on the account (database). */
-export async function getActivePlanInfo(accountId: string): Promise<PortalPlanInfo | null> {
+/** Every Hybrid Networks plan on the account, oldest first (database). */
+export async function getActivePlans(accountId: string): Promise<PortalPlanInfo[]> {
   await connectDB();
-  const subscription = await Subscription.findOne({ customerAccount: accountId, status: "ACTIVE" })
-    .sort({ createdAt: -1 })
-    .populate("plan");
-  if (!subscription) return null;
+  const [subscriptions, account] = await Promise.all([
+    Subscription.find({ customerAccount: accountId, status: "ACTIVE" }).sort({ createdAt: 1 }).populate("plan"),
+    CustomerAccount.findById(accountId).select("iccids").lean(),
+  ]);
+  const accountKits = account?.iccids ?? [];
+  return subscriptions
+    .map(toPortalPlan)
+    .filter((p): p is PortalPlanInfo => p !== null)
+    // Kits a plan covers; empty = every kit (older plans stored the full list).
+    .map((p) => ({ ...p, terminalIds: normalizePlanKits(p.terminalIds, accountKits) }));
+}
 
+function toPortalPlan(subscription: InstanceType<typeof Subscription>): PortalPlanInfo | null {
   const plan = subscription.plan as unknown as {
     name: string;
     provider: string;

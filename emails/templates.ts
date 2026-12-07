@@ -1,3 +1,4 @@
+import type { UsageAlertThreshold } from "@/lib/usageAlerts/thresholds";
 import { emailLayout, emailButton, escapeHtml } from "./layout";
 
 export function inviteEmailHtml(params: {
@@ -224,4 +225,138 @@ export function adminTicketOpenedEmailHtml(params: {
       You can reply to this ticket from the Support page of your customer portal.
     </p>
   `);
+}
+
+// ---------------------------------------------------------------------------
+// Monthly data-usage notices (25% / 50% / 75% / 100%). The 25-75% wording is
+// the approved Hybrid Networks Support copy; the 100% advice follows the same
+// voice. Only the advice paragraphs differ per level.
+// Sent by lib/usageAlerts/run.ts.
+
+const USAGE_ALERT_COPY: Record<UsageAlertThreshold, { advice: string; support: string }> = {
+  25: {
+    advice:
+      "No action is required at this stage. We recommend monitoring your data usage throughout the remainder of the billing period to avoid potential excess data charges.",
+    support:
+      "Should you require additional data or assistance reviewing your service plan, please contact our support team.",
+  },
+  50: {
+    advice:
+      "No immediate action is required. However, we recommend monitoring your data usage closely throughout the remainder of the billing period to avoid exceeding your monthly allowance and incurring potential excess data charges.",
+    support:
+      "Should you require additional data or assistance reviewing your current service plan, please contact our support team.",
+  },
+  75: {
+    advice:
+      "We recommend closely monitoring your data usage for the remainder of the billing period, as you are approaching your monthly data limit. Exceeding your monthly allowance may result in additional data charges, depending on your service plan.",
+    support:
+      "Should you require additional data or wish to review your current service plan to accommodate your usage requirements, please contact our support team.",
+  },
+  // Also sent when usage is already past the allowance, so nothing here may
+  // state an exact figure beyond "fully used".
+  100: {
+    advice:
+      "Your monthly data allowance for the current billing period has now been fully used. Any further data usage before the end of the billing period may result in additional data charges, depending on your service plan.",
+    support:
+      "Should you require additional data or wish to review your current service plan to accommodate your usage requirements, please contact our support team at your earliest convenience.",
+  },
+};
+
+const SUPPORT_SIGNATURE = {
+  team: "Hybrid Networks Support Team",
+  phone: "1300 491 758",
+  phoneHref: "tel:1300491758",
+  website: "www.hybridnetworks.net.au",
+  websiteHref: "https://www.hybridnetworks.net.au",
+  tagline: "Bridging the gap, Connecting the world.",
+  noReply: "This is an automated service notification. Please do not reply directly to this email.",
+};
+
+export function usageAlertEmail(params: { threshold: UsageAlertThreshold; accountNumber: string }): {
+  subject: string;
+  html: string;
+  text: string;
+} {
+  const { threshold } = params;
+  const remaining = 100 - threshold;
+  const copy = USAGE_ALERT_COPY[threshold];
+  // Account numbers are admin-entered; keep them to one line in the header.
+  const account = params.accountNumber.replace(/[\r\n]+/g, " ").trim();
+  const subject = `Data usage alert: ${threshold}% of your monthly data allowance used${account ? ` (Account ${account})` : ""}`;
+
+  // Portal tokens: green, amber, red (app/globals.css).
+  const accent = threshold >= 100 ? "#F87171" : threshold >= 75 ? "#F59E0B" : "#4ADE80";
+  const row = (label: string, value: string, color = "#F9FAFB") =>
+    `<tr>
+       <td style="padding:6px 0;color:#9CA3AF;font-size:14px;">${label}</td>
+       <td style="padding:6px 0;text-align:right;color:${color};font-size:14px;font-weight:700;white-space:nowrap;">${value}</td>
+     </tr>`;
+
+  const html = emailLayout(
+    `
+    <p style="margin:0 0 16px;">Dear Customer,</p>
+    <p style="margin:0 0 20px;">
+      This is an automated notification from Hybrid Networks Support to advise that you have reached
+      <strong style="color:#F9FAFB;">${threshold}% of your monthly data allowance</strong> for the current billing period.
+    </p>
+
+    <div style="margin:0 0 20px;padding:16px;background-color:#111827;border:1px solid #374151;border-radius:8px;">
+      <p style="margin:0 0 12px;font-size:14px;font-weight:700;color:#F9FAFB;">Current usage status:</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 8px;">
+        <tr>
+          <td width="${threshold}%" style="height:6px;background-color:${accent};font-size:0;line-height:0;">&nbsp;</td>${
+            // A 0%-wide cell still renders a sliver in some clients; leave it out.
+            remaining > 0
+              ? `\n          <td width="${remaining}%" style="height:6px;background-color:#374151;font-size:0;line-height:0;">&nbsp;</td>`
+              : ""
+          }
+        </tr>
+      </table>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        ${row("Monthly data allowance consumed", `${threshold}%`, accent)}
+        ${row("Remaining data allowance", `${remaining}%`)}
+        ${row("Service status", "Active", "#4ADE80")}
+      </table>
+    </div>
+
+    <p style="margin:0 0 16px;">${copy.advice}</p>
+    <p style="margin:0 0 24px;">${copy.support}</p>
+
+    <p style="margin:0 0 16px;">Kind regards,</p>
+    <p style="margin:0 0 16px;">
+      <strong style="color:#F9FAFB;">${SUPPORT_SIGNATURE.team}</strong><br />
+      Phone: <a href="${SUPPORT_SIGNATURE.phoneHref}" style="color:#4ADE80;text-decoration:none;">${SUPPORT_SIGNATURE.phone}</a><br />
+      Website: <a href="${SUPPORT_SIGNATURE.websiteHref}" style="color:#4ADE80;text-decoration:none;">${SUPPORT_SIGNATURE.website}</a>
+    </p>
+    <p style="margin:0;color:#9CA3AF;font-style:italic;">${SUPPORT_SIGNATURE.tagline}</p>
+  `,
+    { footerHtml: SUPPORT_SIGNATURE.noReply }
+  );
+
+  const text = [
+    "Dear Customer,",
+    "",
+    `This is an automated notification from Hybrid Networks Support to advise that you have reached ${threshold}% of your monthly data allowance for the current billing period.`,
+    "",
+    "Current usage status:",
+    `• Monthly data allowance consumed: ${threshold}%`,
+    `• Remaining data allowance: ${remaining}%`,
+    "• Service status: Active",
+    "",
+    copy.advice,
+    "",
+    copy.support,
+    "",
+    "Kind regards,",
+    "",
+    SUPPORT_SIGNATURE.team,
+    `Phone: ${SUPPORT_SIGNATURE.phone}`,
+    `Website: ${SUPPORT_SIGNATURE.website}`,
+    "",
+    SUPPORT_SIGNATURE.tagline,
+    "",
+    SUPPORT_SIGNATURE.noReply,
+  ].join("\n");
+
+  return { subject, html, text };
 }

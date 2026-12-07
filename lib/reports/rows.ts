@@ -68,6 +68,7 @@ export function alertRows(alerts: EnrichedAlert[]) {
 
 export function usageRows(terminals: TerminalRecord[]) {
   return terminals.map((t) => ({
+    "Ship Name": t.activation.displayName ?? "",
     "Serial Number": t.identification.serialNumber,
     Customer: t.activation.assignedCustomerName ?? "",
     "Account Number": t.activation.assignedAccountNumber ?? "",

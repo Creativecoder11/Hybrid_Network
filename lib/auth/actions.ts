@@ -6,6 +6,8 @@ import { User } from "@/models/User";
 import { ActivityLog } from "@/models/ActivityLog";
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { createSession, deleteSession, getSession } from "@/lib/auth/session";
+import { endPreview } from "@/lib/auth/impersonation";
+import { PREVIEW_READ_ONLY_ERROR } from "@/lib/auth/previewRules";
 import { generateRawToken, hashToken, RESET_TOKEN_TTL_MS } from "@/lib/auth/tokens";
 import { sendMail } from "@/lib/email/mailer";
 import { passwordResetEmailHtml } from "@/emails/templates";
@@ -145,6 +147,10 @@ export async function firstLoginChangePasswordAction(
   if (!session?.userId) {
     return { error: "Your session has expired. Please sign in again." };
   }
+  // Never let an admin previewing the portal set the customer's password.
+  if (session.impersonatedBy) {
+    return { error: PREVIEW_READ_ONLY_ERROR };
+  }
 
   const parsed = firstLoginChangePasswordSchema.safeParse({
     currentPassword: String(formData.get("currentPassword") ?? ""),
@@ -198,6 +204,11 @@ export async function firstLoginChangePasswordAction(
 
 export async function logoutAction() {
   const session = await getSession();
+  // During a portal preview, "sign out" ends the preview and returns the admin
+  // to the admin portal rather than signing them out.
+  if (session?.impersonatedBy) {
+    redirect(await endPreview());
+  }
   await connectDB();
   if (session) {
     await ActivityLog.create({ actor: session.userId, action: "LOGOUT" });

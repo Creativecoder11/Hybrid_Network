@@ -18,6 +18,33 @@ export const accountNumberField = z
 
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Invalid id");
 
+/**
+ * The service plan rows of an account form (AccountPlansEditor): one set of
+ * planRowSubscriptionId / planRowPlanId / planRowStaticIp / planRowKits
+ * fields per row, in order. Kits are newline separated; empty = every kit.
+ */
+export function readPlanRows(formData: FormData) {
+  const field = (key: string, i: number) => String(formData.getAll(key)[i] ?? "").trim();
+  return formData.getAll("planRowPlanId").map((planId, i) => ({
+    subscriptionId: field("planRowSubscriptionId", i),
+    planId: String(planId ?? "").trim(),
+    staticIp: field("planRowStaticIp", i),
+    kits: parseList(field("planRowKits", i)),
+  }));
+}
+
+/** An account's service plan list, as AccountPlansEditor posts it. */
+export const accountPlansField = z
+  .array(
+    z.object({
+      subscriptionId: z.union([objectId, z.literal("")]).default(""),
+      planId: objectId.or(z.literal("")).refine((v) => v !== "", "Choose a plan for every row, or remove the empty row."),
+      staticIp: z.string().trim().max(64, "Static IP is too long").default(""),
+      kits: z.array(z.string().trim().min(1).max(64)).max(100).default([]),
+    })
+  )
+  .max(100, "An account can have at most 100 plans");
+
 export const customerAccountSchema = z.object({
   id: objectId.optional(),
   customerId: objectId,
@@ -30,8 +57,9 @@ export const customerAccountSchema = z.object({
   cardName: z.string().trim().max(120).optional().default(""),
   allowedProductCodes: z.array(z.string().trim().min(1).max(64)).max(200).default([]),
   notes: z.string().max(2000).optional().default(""),
-  planId: z.string().optional().nullable(),
-  staticIp: z.string().trim().max(64).optional().default(""),
+  /** Set when the form sent its plan list; without it the account's plans are left alone. */
+  plansSubmitted: z.boolean().default(false),
+  plans: accountPlansField.default([]),
 });
 export type CustomerAccountInput = z.infer<typeof customerAccountSchema>;
 

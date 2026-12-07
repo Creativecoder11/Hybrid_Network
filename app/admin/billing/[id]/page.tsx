@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/db/connect";
 import { Invoice } from "@/models/Invoice";
 import { User } from "@/models/User";
 import { Subscription } from "@/models/Subscription";
+import { joinPlanNames } from "@/lib/plans/accountPlans";
 import { UsageRecord } from "@/models/UsageRecord";
 import { InvoiceDetailClient } from "@/components/admin/InvoiceDetailClient";
 import type { InvoiceDetail } from "@/lib/types/billing";
@@ -21,11 +22,12 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   const invoice = await Invoice.findById(id).lean();
   if (!invoice) notFound();
 
-  const [customer, activeSub, usage] = await Promise.all([
+  const [customer, activeSubs, usage] = await Promise.all([
     User.findById(invoice.customer).lean(),
-    Subscription.findOne(
+    Subscription.find(
       invoice.customerAccount ? { customerAccount: invoice.customerAccount, status: "ACTIVE" } : { customer: invoice.customer, status: "ACTIVE" }
     )
+      .sort({ createdAt: 1 })
       .populate("plan")
       .lean(),
     UsageRecord.findOne(
@@ -35,7 +37,10 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
     ).lean(),
   ]);
 
-  const planName = (activeSub?.plan as unknown as { name?: string } | null)?.name ?? "--";
+  const planNames = activeSubs
+    .map((s) => (s.plan as unknown as { name?: string } | null)?.name)
+    .filter((n): n is string => Boolean(n));
+  const planName = planNames.length > 0 ? joinPlanNames(planNames) : "--";
 
   const detail: InvoiceDetail = {
     id: invoice._id.toString(),

@@ -25,6 +25,7 @@ export function AppShell({
   logoSrc = "/Hybrid - Logo.svg",
   logoClassName,
   logoSlot,
+  banner,
   children,
 }: {
   navItems: NavItem[];
@@ -36,6 +37,8 @@ export function AppShell({
   logoSrc?: string;
   logoClassName?: string;
   logoSlot?: ReactNode;
+  /** Shown above the top bar on every page and kept in view while scrolling (e.g. the preview-mode banner). */
+  banner?: ReactNode;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -151,16 +154,19 @@ export function AppShell({
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-line bg-[#181C21] px-4 py-3 backdrop-blur md:px-6">
-          <button
-            onClick={() => setDrawerOpen(true)}
-            className="rounded-lg p-2 text-text-muted hover:bg-surface-raised md:hidden"
-            aria-label="Open menu"
-          >
-            <Menu className="size-5" />
-          </button>
-          <div className="flex-1">{topbar}</div>
-        </header>
+        <div className="sticky top-0 z-30">
+          {banner}
+          <header className="flex items-center justify-between gap-4 border-b border-line bg-[#181C21] px-4 py-3 backdrop-blur md:px-6">
+            <button
+              onClick={() => setDrawerOpen(true)}
+              className="rounded-lg p-2 text-text-muted hover:bg-surface-raised md:hidden"
+              aria-label="Open menu"
+            >
+              <Menu className="size-5" />
+            </button>
+            <div className="flex-1">{topbar}</div>
+          </header>
+        </div>
         <main className="flex-1 px-4 py-6 md:px-6 md:py-8">{children}</main>
       </div>
     </div>

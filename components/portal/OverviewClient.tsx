@@ -94,6 +94,14 @@ function activityMeta(action: string, meta: Record<string, unknown>): { icon: ty
   if (action === "PLAN_CHANGED") {
     return { icon: Wifi, tone: "bg-accent-blue/15 text-accent-blue", text: "Service plan changed" };
   }
+  if (action === "PLAN_ADDED" || action === "PLAN_REMOVED") {
+    const planName = typeof meta.planName === "string" && meta.planName ? meta.planName : "Service plan";
+    return {
+      icon: Wifi,
+      tone: "bg-accent-blue/15 text-accent-blue",
+      text: `${planName} ${action === "PLAN_ADDED" ? "added" : "ended"}`,
+    };
+  }
   return {
     icon: Radio,
     tone: "bg-text-muted/15 text-text-secondary",
@@ -116,7 +124,7 @@ export function OverviewClient({
   customerName,
   accountNumber,
   payment,
-  plan,
+  plans,
   usage,
   liveUsage,
   periodMonth,
@@ -127,7 +135,7 @@ export function OverviewClient({
   customerName: string;
   accountNumber: string;
   payment: PortalPaymentInfo | null;
-  plan: PortalPlanInfo | null;
+  plans: PortalPlanInfo[];
   usage: PortalUsageInfo | null;
   liveUsage: LiveUsage | null;
   periodMonth: string;
@@ -152,7 +160,12 @@ export function OverviewClient({
   }
 
   const periodInputValue = periodMonth ? `${periodMonth.slice(0, 4)}-${periodMonth.slice(4, 6)}` : "";
-  const maxMbps = plan?.speedMbps ?? 0;
+  // The card leads with the first plan; speed and allowance cover every plan.
+  const plan = plans[0] ?? null;
+  const maxMbps = Math.max(0, ...plans.map((p) => p.speedMbps ?? 0));
+  const planAllowances = plans.map((p) => p.dataAllowanceGB).filter((v): v is number => v !== null);
+  const planAllowanceGB = planAllowances.length > 0 ? planAllowances.reduce((a, b) => a + b, 0) : null;
+  const staticIps = Array.from(new Set(plans.map((p) => p.staticIp).filter(Boolean)));
   const avgMbps = terminalSummary?.avgThroughputMbps ?? null;
   const speedPct = maxMbps > 0 && avgMbps !== null ? Math.min(100, (avgMbps / maxMbps) * 100) : 0;
   const terminals = terminalSummary?.terminals ?? [];
@@ -160,7 +173,7 @@ export function OverviewClient({
   const unknownCount = terminals.filter((t) => t.onlineStatus === "UNKNOWN").length;
 
   const usedGB = liveUsage ? liveUsage.totalGB : (usage?.volumeDataGB ?? 0);
-  const allowanceGB = liveUsage ? liveUsage.allowanceGB : (plan?.dataAllowanceGB ?? null);
+  const allowanceGB = liveUsage ? liveUsage.allowanceGB : planAllowanceGB;
   const dailyAverageGB = liveUsage
     ? Math.round((liveUsage.totalGB / daysElapsed(liveUsage.cycleStart)) * 10) / 10
     : (usage?.dailyAverageGB ?? 0);
@@ -216,10 +229,18 @@ export function OverviewClient({
                 <span className="flex size-10 items-center justify-center rounded-lg bg-accent-blue/15 text-accent-blue">
                   <Wifi className="size-5" />
                 </span>
-                <div>
-                  <p className="text-sm font-semibold text-text-primary">{plan.planName}</p>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-text-primary">{plan.planName}</p>
                   <p className="text-xs text-text-muted">
                     {plan.sharedRatio ? <span className="text-accent-green">{plan.sharedRatio} shared</span> : plan.provider}
+                    {plans.length > 1 && (
+                      <>
+                        {" · "}
+                        <Link href="/portal/plans" className="font-medium text-accent-blue hover:underline">
+                          +{plans.length - 1} more plan{plans.length - 1 === 1 ? "" : "s"}
+                        </Link>
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -240,7 +261,9 @@ export function OverviewClient({
               <div className="mt-auto pt-4">
                 <div className="-mx-5 -mb-5 flex items-center justify-between rounded-b-2xl bg-[#303438] px-5 py-3 text-xs">
                   <span className="text-text-muted">Static IP:</span>
-                  <span className="font-mono font-medium text-text-primary">{plan.staticIp || "--"}</span>
+                  <span className="truncate font-mono font-medium text-text-primary" title={staticIps.join(", ")}>
+                    {staticIps.length > 0 ? staticIps.join(", ") : "--"}
+                  </span>
                 </div>
               </div>
             </>

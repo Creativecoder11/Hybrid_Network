@@ -56,18 +56,34 @@ export type TrashedInvoiceRow = {
 };
 
 /** One Customer Account with an active subscription that can be billed. */
+/** One plan on a billable account, as shown in the Create Bill form. */
+export type BillablePlanSummary = {
+  name: string;
+  specLabel: string;
+  /** Base price + additional cost. */
+  monthlyPrice: number;
+  currency: string;
+};
+
+/** One Customer Account with at least one active plan. */
 export type BillableCustomerOption = {
   id: string;
   accountId: string;
   label: string;
   customerCode: string;
   customerSince: string;
+  /** First (oldest) plan's id. */
   planId: string;
+  /** Every plan's name, e.g. "Starlink 500GB + Voice". */
   planName: string;
   planProvider: string;
   planSpecLabel: string;
+  /** All plans' monthly total. */
   planMonthlyPrice: number;
   planCurrency: string;
+  plans: BillablePlanSummary[];
+  /** The plans use different currencies, so they can't go on one bill. */
+  mixedCurrency: boolean;
 };
 
 export type BillingStats = {
