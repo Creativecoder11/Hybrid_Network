@@ -1,24 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSession } from "@/lib/auth/session";
 
-// Token-gated pages: always reachable regardless of an existing session,
-// since the token itself (not the cookie) is the authority here.
 const ALWAYS_PUBLIC_PREFIXES = ["/set-password", "/reset-password"];
 
 // Pages that make no sense for an already-authenticated user.
 const LOGGED_OUT_ONLY_PREFIXES = ["/login", "/forgot-password"];
 
-// Single-domain deployments (local dev, or one combined production domain)
-// leave PORTAL_MODE unset and behave exactly as before: both /admin and
-// /portal are served from the same origin, role-gated only.
-//
-// A subdomain-split deployment (e.g. admin.example.com + customer.example.com,
-// each hPanel "Node.js Application" running this same codebase) sets
-// PORTAL_MODE to tell this instance which audience it's for. Any request for
-// the other portal's routes — from any visitor, logged in or not — is
-// cross-redirected to the other subdomain via ADMIN_PORTAL_URL /
-// CUSTOMER_PORTAL_URL, path and query preserved, instead of being served
-// locally. See docs/deployment.md.
+
 type PortalMode = "admin" | "customer" | undefined;
 const PORTAL_MODE = process.env.PORTAL_MODE as PortalMode;
 const ADMIN_PORTAL_URL = process.env.ADMIN_PORTAL_URL;
@@ -40,12 +28,7 @@ export async function proxy(req: NextRequest) {
   const isAdminRoute = pathname.startsWith("/admin");
   const isPortalRoute = pathname.startsWith("/portal");
 
-  // Mode/route mismatch — send the browser to the subdomain that actually
-  // serves this portal, before even checking auth. Falls through to the
-  // normal same-origin behavior below if the target URL isn't configured
-  // yet, so a half-finished env setup fails safe rather than 404ing.
-  // In local development, bypass cross-domain redirection to allow testing
-  // both portals locally on the same development server.
+
   if (!isLocalhost) {
     if (PORTAL_MODE === "admin" && isPortalRoute && CUSTOMER_PORTAL_URL) {
       return NextResponse.redirect(crossDomainUrl(CUSTOMER_PORTAL_URL, pathname, search));
