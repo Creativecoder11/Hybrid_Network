@@ -35,9 +35,8 @@ export type CustomerRow = {
   starlinkVesselId: string;
   starlinkServiceLineNumber: string;
   network: NetworkInfo;
-  planId: string;
+  /** Plans on the customer's vessels, e.g. "Plan A +1". */
   planName: string;
-  staticIp: string;
   usage: {
     volumeDataGB: number;
     volumeMin: number;
@@ -75,6 +74,8 @@ export type CustomerStats = {
 export type SubscriptionRow = {
   id: string;
   accountNumber: string;
+  vesselId: string;
+  vesselName: string;
   planName: string;
   planProvider: string;
   monthlyPrice: number;
@@ -89,6 +90,9 @@ export type SubscriptionRow = {
 export type UsageHistoryRow = {
   accountId: string;
   accountNumber: string;
+  /** "" = account-level usage not tied to one vessel. */
+  vesselId: string;
+  vesselName: string;
   periodMonth: string;
   volumeDataGB: number;
   volumeMin: number;
@@ -100,7 +104,7 @@ export type UsageHistoryRow = {
   consumptionDataGB: number;
   consumptionMin: number;
   consumptionMsg: number;
-  source: "CDR" | "MANUAL" | "CDR+MANUAL";
+  source: "CDR" | "MANUAL" | "CDR+MANUAL" | "SLASH";
   currency: string;
 };
 
@@ -145,6 +149,25 @@ export type CustomerDetail = CustomerRow & {
   tempPasswordExpiresAt: string | null;
 };
 
+/** One vessel on an account with its own plan and this month's usage. */
+export type AccountVesselRow = {
+  accountId: string;
+  accountNumber: string;
+  vesselId: string;
+  vesselName: string;
+  planId: string;
+  planName: string;
+  monthlyPrice: number;
+  currency: string;
+  dataAllowanceGB: number | null;
+  staticIp: string;
+  /** null when nothing is recorded for this month yet. */
+  usedGB: number | null;
+};
+
+/** A customer's usage for one month, summed over all vessels and accounts. */
+export type UsageTotalRow = { periodMonth: string; dataGB: number; voiceMin: number; sms: number };
+
 /** A Customer Account (account number = Customer Code) on the admin customer page. */
 export type CustomerAccountRow = {
   id: string;
@@ -152,14 +175,15 @@ export type CustomerAccountRow = {
   name: string;
   status: "ACTIVE" | "SUSPENDED" | "CLOSED";
   starlinkVesselIds: string[];
+  vessels: AccountVesselRow[];
   slashAccountNumber: string;
   iccids: string[];
   cardName: string;
   allowedProductCodes: string[];
+  alertEmails: string[];
   notes: string;
-  planId: string;
-  planName: string;
-  staticIp: string;
+  /** Plan from before per-vessel plans, on an account that had no vessel to move it to. */
+  accountPlan: { planId: string; planName: string; staticIp: string } | null;
   invoiceCount: number;
   createdAt: string;
 };

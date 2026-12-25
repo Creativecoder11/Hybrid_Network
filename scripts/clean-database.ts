@@ -102,7 +102,7 @@ async function cleanDatabase() {
   ]);
 
   // Create linked CustomerAccounts for multi-account support
-  await Promise.all([
+  const [primaryAccount] = await Promise.all([
     CustomerAccount.create({
       customer: mainCustomer._id,
       accountNumber: "ZZSP100",
@@ -254,6 +254,9 @@ async function cleanDatabase() {
   console.log("\n--- Creating Clean Subscription for Customer ---");
   await Subscription.create({
     customer: mainCustomer._id,
+    customerAccount: primaryAccount._id,
+    vesselId: "STARLINK-V01",
+    vesselName: "Pacific Star",
     plan: maritimePlan._id,
     status: "ACTIVE",
     staticIp: "103.21.144.52",

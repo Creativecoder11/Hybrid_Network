@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Label } from "@/components/ui/Label";
 import { Button } from "@/components/ui/Button";
+import { dateInputValue } from "@/lib/utils/timezone";
 
 export function MarkPaidModal({
   title,
@@ -18,7 +19,7 @@ export function MarkPaidModal({
   onConfirm: (paymentMethod: string, paidDate: string) => Promise<{ error?: string; success?: string } | undefined>;
 }) {
   const [paymentMethod, setPaymentMethod] = useState("Bank Transfer");
-  const [paidDate, setPaidDate] = useState(new Date().toISOString().slice(0, 10));
+  const [paidDate, setPaidDate] = useState(() => dateInputValue());
   const [pending, setPending] = useState(false);
 
   async function handleSubmit() {

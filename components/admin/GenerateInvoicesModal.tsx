@@ -5,18 +5,9 @@ import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Button } from "@/components/ui/Button";
+import { currentPeriodMonth } from "@/lib/usage/period";
+import { dateInputValue } from "@/lib/utils/timezone";
 import type { ActionState } from "@/lib/actions/customers";
-
-function currentPeriodMonth(): string {
-  const d = new Date();
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function defaultDueDate(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 14);
-  return d.toISOString().slice(0, 10);
-}
 
 export function GenerateInvoicesModal({
   count,
@@ -31,7 +22,7 @@ export function GenerateInvoicesModal({
   const [periodMonthDisplay, setPeriodMonthDisplay] = useState(
     `${periodDefault.slice(0, 4)}-${periodDefault.slice(4, 6)}`
   );
-  const [dueDate, setDueDate] = useState(defaultDueDate());
+  const [dueDate, setDueDate] = useState(dateInputValue(14));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 

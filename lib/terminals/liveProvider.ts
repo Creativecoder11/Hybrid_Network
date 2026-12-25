@@ -2,13 +2,15 @@ import "server-only";
 import { connectDB } from "@/lib/db/connect";
 import { CustomerAccount } from "@/models/CustomerAccount";
 import { User } from "@/models/User";
+import { currentPeriodMonth, periodInputValue } from "@/lib/usage/period";
 import { getVessel, listVessels } from "@/lib/starlink/vessels";
 import { getVesselDataUsage, listCurrentDataUsage } from "@/lib/starlink/usage";
 import { getVesselServicePlan } from "@/lib/starlink/service-plans";
 import { getVesselLocation, getVesselLocationHistory, listCurrentLocations } from "@/lib/starlink/locations";
 import { listLatestTelemetry } from "@/lib/starlink/telemetry";
 import { describeStarlinkError } from "@/lib/starlink/client";
-import { deriveConnectivity } from "./status";
+import { getVesselUptime, type UptimeSummary } from "@/lib/starlink/connectivity";
+import { deriveConnectivity, hasTelemetrySample } from "./status";
 import type {
   SlashVessel,
   SlashDataUsage,
@@ -33,6 +35,7 @@ import type { TerminalRecord, TerminalListFilters, TerminalStatus, LocationHisto
 //   throughput down/up    <- /telemetry/vessels/latest  downlinkThroughputMbps / uplinkThroughputMbps
 //   latency / drop rate   <- /telemetry/vessels/latest  pingLatencyMsAvg / pingDropRateAvg
 //   obstruction / uptime  <- /telemetry/vessels/latest  obstructionPercentTime / uptimeSeconds
+//   uptime (30 days)      <- /vessels/{id}/connectivity/history  avgUptimePercent (detail view)
 //   firmware              <- /telemetry/vessels/latest  runningSoftwareVersion
 //   location              <- /vessels/{id}/location/current (fallback: telemetry latitude/longitude)
 //   usage (current cycle) <- /vessels/{id}/data-usage/current
@@ -57,6 +60,7 @@ type Sources = {
   locations: Map<string, SlashLocation>;
   plans: Map<string, SlashServicePlan>;
   history: Map<string, SlashLocationHistoryPoint[]>;
+  uptime: Map<string, UptimeSummary>;
 };
 
 // Above this many vessels, fleet-wide bulk endpoints are cheaper than
@@ -146,17 +150,23 @@ async function loadSources(vesselIds: string[], opts: { detail: boolean; allVess
     ? Promise.all(vesselIds.map((id) => safe(`location history ${id}`, () => getVesselLocationHistory(id)).then((h) => (h ? ([id, h] as const) : null)))).then(toMap)
     : Promise.resolve(new Map<string, SlashLocationHistoryPoint[]>());
 
-  const [vessels, telemetryResult, usage, locations, plans, history] = await Promise.all([
+  const uptimePromise = opts.detail
+    ? Promise.all(vesselIds.map((id) => safe(`uptime ${id}`, () => getVesselUptime(id)).then((u) => (u ? ([id, u] as const) : null)))).then(toMap)
+    : Promise.resolve(new Map<string, UptimeSummary>());
+
+  const [vessels, telemetryResult, usage, locations, plans, history, uptime] = await Promise.all([
     vesselsPromise,
     telemetryPromise,
     usagePromise,
     locationPromise,
     plansPromise,
     historyPromise,
+    uptimePromise,
   ]);
 
   const telemetryMap = new Map<string, SlashVesselLatestTelemetry>();
   for (const t of telemetryResult.rows) {
+    if (!hasTelemetrySample(t)) continue;
     if (t.deviceId) telemetryMap.set(t.deviceId, t);
     if (t.vesselId && !telemetryMap.has(t.vesselId)) telemetryMap.set(t.vesselId, t);
   }
@@ -169,6 +179,7 @@ async function loadSources(vesselIds: string[], opts: { detail: boolean; allVess
     locations,
     plans,
     history,
+    uptime,
   };
 }
 
@@ -234,10 +245,12 @@ function buildRecord(
     sources.telemetry.get(terminal.userTerminalId) ??
     (terminal.dishSerialNumber ? sources.telemetry.get(terminal.dishSerialNumber) : undefined) ??
     (terminal.kitSerialNumber ? sources.telemetry.get(terminal.kitSerialNumber) : undefined) ??
-    sources.telemetry.get(vessel.vesselId);
+    // By vessel only when it has a single dish, so one dish never shows another's readings.
+    (vessel.userTerminals.length === 1 ? sources.telemetry.get(vessel.vesselId) : undefined);
   const telemetryAvailable = !sources.telemetryFailed.has("*") && !sources.telemetryFailed.has(vessel.vesselId);
   const dataUsage = sources.usage.get(vessel.vesselId) ?? null;
   const servicePlan = sources.plans.get(vessel.vesselId) ?? null;
+  const uptime = sources.uptime.get(vessel.vesselId) ?? null;
 
   const allowanceGB = servicePlan
     ? (servicePlan.allocatedDataGB ?? servicePlan.priorityDataGB ?? servicePlan.standardDataGB ?? null)
@@ -325,7 +338,7 @@ function buildRecord(
       totalBytes: Math.round(monthlyUsageGB * 1e9),
       sessionBytes: 0,
       billingPeriodBytes: Math.round(monthlyUsageGB * 1e9),
-      billingPeriodMonth: (dataUsage?.billingCycleStart ?? new Date().toISOString()).slice(0, 7),
+      billingPeriodMonth: dataUsage?.billingCycleStart?.slice(0, 7) ?? periodInputValue(currentPeriodMonth()),
       priorityBytes: dataUsage ? Math.round(dataUsage.priorityGB * 1e9) : undefined,
       standardBytes: dataUsage ? Math.round(dataUsage.standardGB * 1e9) : undefined,
     },
@@ -333,7 +346,8 @@ function buildRecord(
       latencyMs: round(num(telemetry?.pingLatencyMsAvg), 0),
       // pingDropRateAvg is Starlink's pop ping drop rate, a 0–1 fraction.
       packetLossPct: dropRate === null ? null : round(dropRate * 100, 2),
-      uptimePct: null,
+      uptimePct: round(uptime?.avgPct ?? null, 1),
+      uptimeDaysReported: uptime?.days ?? null,
       uptimeSeconds: num(telemetry?.uptimeSeconds),
       obstructionPct,
       downtimeMinutesLast30d: null,

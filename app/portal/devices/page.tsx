@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Satellite } from "lucide-react";
 import { getPortalContext } from "@/lib/accounts/access";
 import { applyLocationPolicy } from "@/lib/portal/features";
+import { withCustomerPlans } from "@/lib/portal/terminalPlans";
 import { listAccountTerminals } from "@/lib/terminals/service";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { DeviceCard } from "@/components/portal/DeviceCard";
@@ -18,7 +19,7 @@ export default async function PortalDevicesPage() {
 
   const { terminals: raw, unavailable } = await listAccountTerminals([ctx.account.id]);
   // Location is stripped on the server when the Super Admin has disabled it.
-  const terminals = raw.map((t) => applyLocationPolicy(t, ctx.features));
+  const terminals = (await withCustomerPlans(ctx.account.id, raw)).map((t) => applyLocationPolicy(t, ctx.features));
 
   return (
     <div className="max-w-3xl space-y-6">

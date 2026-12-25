@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_TIMEZONE } from "@/lib/utils/timezone";
 import { useActionState, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -26,7 +27,6 @@ type SettingsData = {
   taxLabel: string;
   taxRate: number;
   invoicePrefix: string;
-  timezone: string;
 };
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -207,7 +207,7 @@ export function SettingsPageClient({
               <Input name="currency" defaultValue={settings.currency} required />
             </Field>
             <Field label="Timezone">
-              <Input name="timezone" defaultValue={settings.timezone} required />
+              <Input name="timezone" value={APP_TIMEZONE} readOnly />
             </Field>
             <Field label="Tax Label">
               <Input name="taxLabel" defaultValue={settings.taxLabel} required placeholder="e.g. GST" />

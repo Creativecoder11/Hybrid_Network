@@ -1,9 +1,17 @@
 import type { Metadata } from "next";
+import { after } from "next/server";
 import { connectDB } from "@/lib/db/connect";
 import { ActivityLog } from "@/models/ActivityLog";
 import { getPortalContext } from "@/lib/accounts/access";
 import { syncOverdueStatuses } from "@/lib/billing/statusSync";
-import { getActivePlanInfo, getUsageForPeriod, getServiceLinePlans, currentPeriodMonth } from "@/lib/portal/data";
+import {
+  currentPeriodMonth,
+  getServiceLinePlans,
+  getUsageForPeriod,
+  getVesselPlans,
+  refreshAccountUsage,
+  totalAllowanceGB,
+} from "@/lib/portal/data";
 import { getPaymentInfo, listAccountInvoices } from "@/lib/portal/billing";
 import { listTerminals } from "@/lib/terminals/service";
 import { OverviewClient } from "@/components/portal/OverviewClient";
@@ -30,8 +38,8 @@ export default async function PortalOverviewPage({
   await syncOverdueStatuses();
   await connectDB();
 
-  const [plan, usage, payment, latestBills, activityRaw, terminals, serviceLines] = await Promise.all([
-    getActivePlanInfo(account.id),
+  const [vesselPlans, usage, payment, latestBills, activityRaw, terminals, serviceLines] = await Promise.all([
+    getVesselPlans(account, periodMonth),
     getUsageForPeriod(account.id, periodMonth),
     getPaymentInfo(account),
     listAccountInvoices(account, { limit: 5 }),
@@ -67,18 +75,45 @@ export default async function PortalOverviewPage({
   };
 
   // Live Starlink usage for the current cycle, summed across the account's
-  // service lines (only when every line reported it).
+  // vessels (only when every vessel reported it).
   const liveUsage = serviceLines.length > 0 && serviceLines.every((s) => s.usage)
     ? {
-        totalGB: Math.round(serviceLines.reduce((sum, s) => sum + (s.usage?.totalGB ?? 0), 0) * 100) / 100,
-        allowanceGB: serviceLines.every((s) => s.allocatedDataGB !== null || s.priorityDataGB !== null)
-          ? Math.round(serviceLines.reduce((sum, s) => sum + (s.allocatedDataGB ?? s.priorityDataGB ?? 0), 0) * 100) / 100
-          : null,
+        totalGB: Math.round(serviceLines.reduce((sum, s) => sum + (s.usage?.billableGB ?? 0), 0) * 100) / 100,
         cycleStart: serviceLines[0].usage?.billingCycleStart ?? null,
         cycleEnd: serviceLines[0].usage?.billingCycleEnd ?? null,
         lastUpdatedAt: serviceLines[0].usage?.lastUpdatedAt ?? null,
       }
     : null;
+
+  const lineByVessel = new Map(serviceLines.map((s) => [s.vesselId, s]));
+  const terminalsByVessel = new Map<string, typeof terminals>();
+  for (const t of terminals) {
+    if (!t.sourceVesselId) continue;
+    const list = terminalsByVessel.get(t.sourceVesselId) ?? [];
+    list.push(t);
+    terminalsByVessel.set(t.sourceVesselId, list);
+  }
+
+  const vessels = vesselPlans.map((v) => {
+    const line = lineByVessel.get(v.vesselId);
+    const vTerminals = v.vesselId ? (terminalsByVessel.get(v.vesselId) ?? []) : [];
+    const onlineStatus =
+      vTerminals.length === 0
+        ? undefined
+        : vTerminals.some((t) => t.live.onlineStatus === "ONLINE")
+          ? ("ONLINE" as const)
+          : vTerminals.some((t) => t.live.onlineStatus === "OFFLINE")
+            ? ("OFFLINE" as const)
+            : ("UNKNOWN" as const);
+    return {
+      ...v,
+      vesselName: line?.displayName || v.vesselName,
+      usedGB: liveUsage ? (line?.usage?.billableGB ?? v.usedGB) : v.usedGB,
+      onlineStatus,
+      terminalId: vTerminals[0]?.id ?? null,
+    };
+  });
+  after(() => refreshAccountUsage(ctx.profile.id, account));
 
   const activity: PortalActivityRow[] = activityRaw.map((a) => ({
     id: a._id.toString(),
@@ -92,7 +127,8 @@ export default async function PortalOverviewPage({
       customerName={ctx.user.name}
       accountNumber={account.accountNumber}
       payment={payment}
-      plan={plan}
+      vessels={vessels}
+      allowanceGB={totalAllowanceGB(vesselPlans)}
       usage={usage}
       liveUsage={liveUsage}
       periodMonth={periodMonth}

@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { TableContainer, Table, THead, TBody, TR, TH, TD } from "@/components/ui/Table";
+import { InvoiceVesselTable } from "@/components/ui/InvoiceVesselTable";
 import { MarkPaidModal } from "@/components/admin/MarkPaidModal";
 import { sendInvoiceAction, cancelInvoiceAction, markPaidAction } from "@/lib/actions/invoices";
 import { formatCurrency, formatDate, formatDateTime, formatPeriodMonth } from "@/lib/utils/format";
@@ -131,6 +132,8 @@ export function InvoiceDetailClient({ invoice }: { invoice: InvoiceDetail }) {
           </p>
         </Card>
       </div>
+
+      <InvoiceVesselTable vessels={invoice.vessels} currency={invoice.currency} />
 
       <TableContainer>
         <Table>

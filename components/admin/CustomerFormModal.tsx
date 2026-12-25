@@ -1,7 +1,7 @@
 "use client";
 
-import { useActionState, useEffect, useState, type ReactNode } from "react";
-import { CheckCircle2, Mail, AlertTriangle, ArrowRight } from "lucide-react";
+import { startTransition, useActionState, useEffect, useRef, useState, type ReactNode } from "react";
+import { CheckCircle2, Mail, AlertTriangle, ArrowRight, Plus, Trash2 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
@@ -10,8 +10,8 @@ import { Label } from "@/components/ui/Label";
 import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { PlanSelect } from "@/components/admin/PlanSelect";
 import { createCustomerAction, updateCustomerAction, type ActionState } from "@/lib/actions/customers";
-import { formatCurrency } from "@/lib/utils/format";
 import type { CustomerRow, PlanOption } from "@/lib/types/admin";
 
 function SectionLabel({ children }: { children: ReactNode }) {
@@ -41,19 +41,24 @@ function Field({
 
 export function CustomerFormModal({
   customer,
-  plans,
+  plans = [],
   onClose,
 }: {
   customer: CustomerRow | null;
-  plans: PlanOption[];
+  plans?: PlanOption[];
   onClose: () => void;
 }) {
   const mode: "create" | "edit" = customer ? "edit" : "create";
   const action = mode === "create" ? createCustomerAction : updateCustomerAction;
   const [state, formAction, isPending] = useActionState<ActionState, FormData>(action, undefined);
   const [status, setStatus] = useState<"ACTIVE" | "SUSPENDED" | "INVITED">(customer?.status ?? "ACTIVE");
-  const [planId, setPlanId] = useState(customer?.planId ?? "");
   const [trackingEnabled, setTrackingEnabled] = useState(customer?.trackingEnabled !== false);
+  const [vessels, setVessels] = useState<{ key: number }[]>(() => (mode === "create" ? [{ key: 0 }] : []));
+  const nextVesselKey = useRef(1);
+
+  function addVessel() {
+    setVessels((list) => [...list, { key: nextVesselKey.current++ }]);
+  }
 
   useEffect(() => {
     if (state?.success && mode === "edit") {
@@ -180,7 +185,14 @@ export function CustomerFormModal({
         </>
       }
     >
-      <form action={formAction} id="customer-form">
+      <form
+        id="customer-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const formData = new FormData(e.currentTarget);
+          startTransition(() => formAction(formData));
+        }}
+      >
         {customer && <input type="hidden" name="id" value={customer.id} />}
 
         {mode === "edit" && (
@@ -188,8 +200,8 @@ export function CustomerFormModal({
             <SectionLabel>Customer Status</SectionLabel>
             <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface-raised p-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-text-muted">
-                Suspending the customer signs out all of its portal users. Accounts, plans and devices are managed in the
-                customer&apos;s Accounts tab.
+                Suspending the customer signs out all of its portal users. Accounts, vessels and vessel plans
+                are managed on the customer&apos;s own tabs.
               </p>
               <input type="hidden" name="status" value={status} />
               <SegmentedControl
@@ -260,7 +272,8 @@ export function CustomerFormModal({
         <SectionLabel>Customer Accounts</SectionLabel>
         <p className="-mt-2 mb-3 text-xs text-text-muted">
           The Customer Account number is the Customer Code that appears on CDR files. Enter one or more (comma
-          separated). More accounts can be added later from the customer&apos;s Accounts tab.
+          separated). Vessels and their Service Plans are managed per account, on the customer&apos;s Accounts and
+          Vessels &amp; Plans tabs.
         </p>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
@@ -277,31 +290,58 @@ export function CustomerFormModal({
               />
             </Field>
           </div>
-          <Field label="Starlink Vessel ID (first account)" required>
-            <Input
-              name="starlinkVesselId"
-              defaultValue={customer?.starlinkVesselId ?? ""}
-              placeholder="e.g. 019ff593-6557-785c-ac33-36d11b7f301c"
-              required
-            />
-          </Field>
-          <Field label="Service Plan (first account)" required>
-            <Select name="planId" value={planId} onChange={(e) => setPlanId(e.target.value)} required>
-              <option value="">-- Select Plan --</option>
-              {plans.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({formatCurrency(p.monthlyPrice, p.currency)}/mo)
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Static IP (first account)">
-            <Input
-              name="staticIp"
-              defaultValue={customer?.staticIp ?? ""}
-              placeholder="Optional"
-            />
-          </Field>
+          {mode === "create" && (
+            <div className="sm:col-span-2">
+              <SectionLabel>Starlink / SLASH (First Account)</SectionLabel>
+              <p className="-mt-2 mb-3 text-xs text-text-muted">
+                Vessel IDs come from the SLASH dashboard. Each vessel has its own Service Plan and is billed on its own
+                usage.
+              </p>
+              <div className="space-y-3">
+                {vessels.map((v, i) => (
+                  <div key={v.key} className="rounded-xl border border-line bg-surface-raised p-3.5">
+                    <div className="mb-2 flex items-center justify-between">
+                      <p className="text-xs font-semibold text-text-primary">Vessel {i + 1}</p>
+                      <button
+                        type="button"
+                        onClick={() => setVessels((list) => list.filter((x) => x.key !== v.key))}
+                        className="rounded-lg p-1.5 text-text-muted hover:bg-red/10 hover:text-red"
+                        aria-label={`Remove vessel ${i + 1}`}
+                      >
+                        <Trash2 className="size-4" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="sm:col-span-2">
+                        <Field label="Starlink Vessel ID">
+                          <Input
+                            name="vesselId"
+                            placeholder="Optional, e.g. 019ff593-6557-785c-ac33-36d11b7f301c"
+                            className="font-mono text-xs"
+                          />
+                        </Field>
+                      </div>
+                      <Field label="Service Plan">
+                        <PlanSelect name="vesselPlanId" plans={plans} />
+                      </Field>
+                      <Field label="Static IP">
+                        <Input name="vesselStaticIp" placeholder="Optional" />
+                      </Field>
+                    </div>
+                  </div>
+                ))}
+                {vessels.length === 0 && (
+                  <p className="rounded-xl border border-dashed border-line px-3.5 py-4 text-center text-xs text-text-muted">
+                    No vessels added yet. You can add them now or later on the customer&apos;s Accounts tab.
+                  </p>
+                )}
+                <Button type="button" size="sm" variant="outline" onClick={addVessel}>
+                  <Plus className="size-4" />
+                  Add Vessel
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         <SectionLabel>Network Information</SectionLabel>

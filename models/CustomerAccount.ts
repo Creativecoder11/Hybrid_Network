@@ -39,6 +39,10 @@ const CustomerAccountSchema = new Schema(
     // allocated to this account. Anything else becomes an Unallocated record.
     allowedProductCodes: { type: [String], default: [] },
 
+    // Additional email addresses for this account that receive billing notices
+    // and alerts alongside the account's authorized Portal Users.
+    alertEmails: { type: [String], default: [] },
+
     notes: { type: String, default: "" },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
@@ -52,6 +56,10 @@ CustomerAccountSchema.pre("validate", function () {
 });
 
 export type CustomerAccountDoc = InferSchemaType<typeof CustomerAccountSchema>;
+
+if (mongoose.models.CustomerAccount && !mongoose.models.CustomerAccount.schema.path("alertEmails")) {
+  mongoose.deleteModel("CustomerAccount");
+}
 
 export const CustomerAccount: Model<CustomerAccountDoc> =
   (mongoose.models.CustomerAccount as Model<CustomerAccountDoc>) ||

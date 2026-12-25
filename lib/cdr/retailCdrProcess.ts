@@ -11,6 +11,7 @@ import { notifyUnallocatedRecords } from "./alerts";
 import { upsertUsageRecords } from "./aggregator";
 import { calculateRetailCharge } from "@/lib/billing/pricingEngine";
 import { roundCurrency } from "@/lib/billing/money";
+import { currentPeriodMonth } from "@/lib/usage/period";
 
 // Retail CDR pricing import (Admin -> Billing -> CDR Import).
 //
@@ -361,8 +362,11 @@ export async function processRetailCdrImport(params: {
       >();
 
       for (const doc of matchedDocs) {
-        const d = doc.eventAt instanceof Date && !Number.isNaN(doc.eventAt.getTime()) ? doc.eventAt : new Date();
-        const period = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+        const d = doc.eventAt instanceof Date && !Number.isNaN(doc.eventAt.getTime()) ? doc.eventAt : null;
+        // Supplier timestamps keep their own (UTC) month; undated rows fall in the current Sydney month.
+        const period = d
+          ? `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}`
+          : currentPeriodMonth();
         const customerId = String(doc.customer);
         const accountId = String(doc.customerAccount);
         const key = `${accountId}|${period}`;

@@ -135,6 +135,17 @@ export const slashUserTerminalAlertsResponseSchema = z.object({
 const optionalNumber = z.number().nullable().optional();
 const optionalString = z.string().nullable().optional();
 
+export const slashVesselConnectivityHistoryResponseSchema = z.looseObject({
+  vesselId: z.string(),
+  historyPoints: z.array(z.looseObject({
+        timestamp: z.string(),
+        avgUptimePercent: optionalNumber,
+        avgDownlinkMbps: optionalNumber,
+        avgUplinkMbps: optionalNumber,
+        activeTerminals: optionalNumber,
+      })).nullable(),
+});
+
 export const slashVesselLatestTelemetrySchema = z.looseObject({
   vesselId: z.string(),
   deviceId: z.string(),

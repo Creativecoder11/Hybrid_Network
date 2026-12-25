@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ACCOUNT_TYPES } from "@/models/User";
-import { accountNumberField } from "@/lib/validations/account";
+import { accountNumberField, accountVesselSchema } from "@/lib/validations/account";
 
 export const networkInfoSchema = z.object({
   originNumber: z.string().optional().default(""),
@@ -36,18 +36,22 @@ export const createCustomerSchema = z.object({
   imei: z.string().optional().default(""),
   service: z.string().optional().default(""),
   vendor: z.string().optional().default(""),
-  starlinkVesselId: z.string().trim().min(1, "Starlink Vessel ID is required"),
+  // Optional shortcut: links vessels (each with its own Service Plan) to the
+  // first account on creation.
+  starlinkVesselId: z.string().trim().max(100).optional().default(""),
+  vessels: z
+    .array(accountVesselSchema)
+    .max(50)
+    .default([])
+    .refine((v) => new Set(v.map((x) => x.vesselId)).size === v.length, "The same Vessel ID is listed twice."),
   starlinkServiceLineNumber: z.string().optional().default(""),
   trackingEnabled: z.boolean().optional().default(true),
 
   network: networkInfoSchema.optional(),
-
-  planId: z.string().trim().min(1, "Service plan is required"),
-  staticIp: z.string().optional().default(""),
 });
 export type CreateCustomerInput = z.infer<typeof createCustomerSchema>;
 
-export const updateCustomerSchema = createCustomerSchema.extend({
+export const updateCustomerSchema = createCustomerSchema.omit({ starlinkVesselId: true, vessels: true }).extend({
   id: z.string().min(1),
   status: z.enum(["ACTIVE", "SUSPENDED", "INVITED"]).optional(),
 });
@@ -56,6 +60,8 @@ export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;
 export const manualUsageSchema = z.object({
   customerId: z.string().min(1),
   customerAccountId: z.string().regex(/^[a-f0-9]{24}$/i, "Choose a Customer Account"),
+  /** "" edits the account-level row (usage not tied to one vessel). */
+  vesselId: z.string().trim().max(100).default(""),
   periodMonth: z.string().regex(/^\d{6}$/, "Format must be YYYYMM"),
   volumeDataBytes: z.coerce.number().min(0).optional(),
   volumeMin: z.coerce.number().min(0).optional(),

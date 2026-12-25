@@ -1,4 +1,6 @@
 import { UsageRecord } from "@/models/UsageRecord";
+import { CustomerAccount } from "@/models/CustomerAccount";
+import { claimAccountLevelUsage } from "@/lib/usage/attribution";
 import type { ParsedCdrRow } from "./types";
 import type { CdrUploadMode } from "@/models/CdrBatch";
 
@@ -71,7 +73,9 @@ export function groupByAccountPeriod(rows: MatchedCdrRow[]): Map<string, UsageGr
 }
 
 /**
- * Writes usage per (customer, Customer Account, month). REPLACE overwrites the
+ * Writes usage per (customer, Customer Account, vessel, month). CDR rows carry
+ * no vessel id: they belong to the account's vessel when it has exactly one,
+ * and are otherwise kept as account-level usage (vesselId ""). REPLACE overwrites the
  * month with this upload's totals; ACCUMULATE adds them (used for partial
  * uploads and for records allocated later by reprocessing).
  */
@@ -82,9 +86,15 @@ export async function upsertUsageRecords(
   adminId: string
 ): Promise<number> {
   let updated = 0;
+  const accountIds = Array.from(new Set(Array.from(groups.values(), (g) => g.accountId)));
+  const accounts = await CustomerAccount.find({ _id: { $in: accountIds } }).select("starlinkVesselIds").lean();
+  const vesselsByAccount = new Map(accounts.map((a) => [a._id.toString(), (a.starlinkVesselIds ?? []).filter(Boolean)]));
 
   for (const { customerId, accountId, period, totals } of groups.values()) {
-    const filter = { customer: customerId, customerAccount: accountId, periodMonth: period };
+    const accountVesselIds = vesselsByAccount.get(accountId) ?? [];
+    const vesselId = accountVesselIds.length === 1 ? accountVesselIds[0] : "";
+    await claimAccountLevelUsage({ customerId, accountId, accountVesselIds, periodMonth: period });
+    const filter = { customer: customerId, customerAccount: accountId, vesselId, periodMonth: period };
     const existing = await UsageRecord.findOne(filter).select("source").lean();
     const hadManual = existing?.source === "MANUAL" || existing?.source === "CDR+MANUAL";
     const source = hadManual ? "CDR+MANUAL" : "CDR";
@@ -92,7 +102,7 @@ export async function upsertUsageRecords(
     if (mode === "REPLACE") {
       await UsageRecord.findOneAndUpdate(
         filter,
-        { $set: { ...totals, source, cdrBatch: batchId, lastUpdatedBy: adminId } },
+        { $set: { ...totals, dataOverridden: false, source, cdrBatch: batchId, lastUpdatedBy: adminId } },
         { upsert: true, setDefaultsOnInsert: true }
       );
     } else {

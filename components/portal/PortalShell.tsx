@@ -1,11 +1,13 @@
 "use client";
 
 import { useTransition, type ReactNode } from "react";
-import { LayoutDashboard, Receipt, Wifi, BarChart3, Satellite, LifeBuoy, User, MapPin, AlertTriangle, FileDown } from "lucide-react";
+import { LayoutDashboard, Receipt, Wifi, BarChart3, Satellite, LifeBuoy, User, MapPin, AlertTriangle, FileDown, Eye, LogOut } from "lucide-react";
 import { AppShell, type NavItem } from "@/components/ui/AppShell";
 import { Avatar } from "@/components/ui/Avatar";
 import { AccountSelector } from "@/components/portal/AccountSelector";
 import { logoutAction } from "@/lib/auth/actions";
+import { exitPortalPreviewAction } from "@/lib/actions/portalPreview";
+import { PortalPreviewProvider } from "@/components/portal/PortalPreviewContext";
 import type { CurrentUser } from "@/lib/auth/dal";
 import type { PortalAccountOption } from "@/lib/types/portal";
 
@@ -26,6 +28,46 @@ function buildNav(trackingEnabled: boolean): NavItem[] {
   ];
 }
 
+/** Shown on every portal page while an admin previews it as this customer. */
+function PreviewBanner({ user, companyLabel }: { user: CurrentUser; companyLabel: string }) {
+  const [isExiting, startExit] = useTransition();
+  if (!user.impersonation) return null;
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-amber/30 bg-[#2A2414] px-4 py-2.5 md:px-6"
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-amber/15 text-amber">
+          <Eye className="size-4" />
+        </span>
+        <div className="min-w-0">
+          <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-text-primary">
+            Previewing as {user.name || user.email}
+            <span className="rounded-full border border-amber/40 bg-amber/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber">
+              Read-only preview
+            </span>
+          </p>
+          <p className="truncate text-xs text-text-muted">
+            {companyLabel ? `${companyLabel} · ` : ""}
+            {user.email}
+            {user.impersonation.adminName ? ` · started by ${user.impersonation.adminName}` : ""}. Changes are disabled.
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={() => startExit(() => exitPortalPreviewAction())}
+        disabled={isExiting}
+        className="flex shrink-0 items-center gap-1.5 rounded-xl bg-amber px-3.5 py-2 text-xs font-semibold text-[#1a1405] transition-opacity hover:opacity-90 disabled:opacity-60"
+      >
+        <LogOut className="size-3.5" />
+        {isExiting ? "Exiting…" : "Exit Preview"}
+      </button>
+    </div>
+  );
+}
+
 export function PortalShell({
   user,
   companyLabel,
@@ -42,13 +84,21 @@ export function PortalShell({
   children: ReactNode;
 }) {
   const [, startTransition] = useTransition();
+  const previewing = Boolean(user.impersonation);
 
   return (
     <AppShell
       navItems={buildNav(trackingEnabled)}
-      brandLabel="HYBRID NETWORKS"
+      brandLabel="ATHENA"
       brandHref="/portal"
-      onExit={() => startTransition(() => logoutAction())}
+      logoSrc="/athena-logo.png"
+      logoWidth={160}
+      logoHeight={160}
+      logoClassName="h-32 max-h-32 w-auto object-contain"
+      // In preview, the sidebar's exit button ends the preview instead of signing out.
+      onExit={() => startTransition(() => (previewing ? exitPortalPreviewAction() : logoutAction()))}
+      exitLabel={previewing ? "Exit Preview" : undefined}
+      banner={<PreviewBanner user={user} companyLabel={companyLabel} />}
       topbar={
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -65,7 +115,7 @@ export function PortalShell({
         </div>
       }
     >
-      {children}
+      <PortalPreviewProvider readOnly={previewing}>{children}</PortalPreviewProvider>
     </AppShell>
   );
 }

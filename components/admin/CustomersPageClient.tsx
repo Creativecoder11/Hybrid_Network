@@ -10,6 +10,7 @@ import {
   Eye,
   Trash2,
   Users,
+  MonitorPlay,
 } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
@@ -31,6 +32,7 @@ import { Badge } from "@/components/ui/Badge";
 import { CustomerFormModal } from "@/components/admin/CustomerFormModal";
 import { DeleteConfirmModal } from "@/components/ui/DeleteConfirmModal";
 import { deleteCustomerAction } from "@/lib/actions/customers";
+import { startPortalPreviewAction } from "@/lib/actions/portalPreview";
 import { formatCurrency, formatDate } from "@/lib/utils/format";
 import type { CustomerRow, CustomerStats, PlanOption } from "@/lib/types/admin";
 
@@ -72,6 +74,20 @@ export function CustomersPageClient({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [, startTransition] = useTransition();
+  const [isPreviewPending, startPreviewTransition] = useTransition();
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
+
+  /** Opens this customer's portal read-only. The action redirects on success; errors come back here. */
+  function handlePreview(customerId: string) {
+    setPreviewingId(customerId);
+    startPreviewTransition(async () => {
+      const result = await startPortalPreviewAction(customerId);
+      if (result?.error) {
+        toast.error(result.error);
+        setPreviewingId(null);
+      }
+    });
+  }
 
   const [searchInput, setSearchInput] = useState(q);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -236,6 +252,7 @@ export function CustomersPageClient({
                 <TH>Plan</TH>
                 <TH>Status</TH>
                 <TH>Tracking</TH>
+                <TH>Portal</TH>
                 <TH className="text-right">Actions</TH>
               </TR>
             </THead>
@@ -281,6 +298,24 @@ export function CustomersPageClient({
                     <Badge tone={c.trackingEnabled !== false ? "green" : "neutral"}>
                       {c.trackingEnabled !== false ? "ON" : "OFF"}
                     </Badge>
+                  </TD>
+                  <TD>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handlePreview(c.id)}
+                      loading={isPreviewPending && previewingId === c.id}
+                      disabled={c.status === "SUSPENDED" || isPreviewPending}
+                      title={
+                        c.status === "SUSPENDED"
+                          ? "Reactivate the customer to preview their portal"
+                          : `Open ${c.company || c.name}'s portal, read-only`
+                      }
+                      aria-label={`Preview the portal as ${c.company || c.name}`}
+                    >
+                      {!(isPreviewPending && previewingId === c.id) && <MonitorPlay className="size-3.5" />}
+                      Preview
+                    </Button>
                   </TD>
                   <TD>
                     <div className="flex items-center justify-end gap-1">
@@ -331,7 +366,6 @@ export function CustomersPageClient({
           key={editingCustomer?.id ?? "new"}
           customer={editingCustomer}
           plans={plans}
-          
           onClose={() => {
             setModalOpen(false);
             router.refresh();

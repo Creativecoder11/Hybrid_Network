@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { after } from "next/server";
 import { isValidObjectId } from "mongoose";
 import { connectDB } from "@/lib/db/connect";
 import { User, CUSTOMER_PROFILE_FILTER } from "@/models/User";
@@ -12,8 +13,14 @@ import { CdrRecord } from "@/models/CdrRecord";
 import { ActivityLog } from "@/models/ActivityLog";
 import { getCurrentUser } from "@/lib/auth/dal";
 import { toCustomerRow } from "@/lib/admin/customerRows";
+import { lookupVesselName } from "@/lib/accounts/vessels";
+import { planLabel } from "@/lib/billing/vesselLines";
+import { aggregateByPeriod, effectiveDataBytes, resolveVesselUsage, toGB } from "@/lib/usage/aggregate";
+import { currentPeriodMonth } from "@/lib/usage/period";
+import { syncAccountUsage } from "@/lib/usage/sync";
 import { CustomerDetailClient } from "@/components/admin/CustomerDetailClient";
 import type {
+  AccountVesselRow,
   ActivityLogRow,
   CdrRecordRow,
   CustomerAccountRow,
@@ -23,14 +30,12 @@ import type {
   PortalUserRow,
   SubscriptionRow,
   UsageHistoryRow,
+  UsageTotalRow,
 } from "@/lib/types/admin";
 
 export const metadata: Metadata = {
   title: "Customer Detail | Hybrid Networks Admin",
 };
-
-const GB = 1_000_000_000;
-const toGB = (bytes: number | null | undefined) => Math.round(((bytes ?? 0) / GB) * 100) / 100;
 
 export default async function CustomerDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -55,12 +60,31 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
   const accountNumberById = new Map(accounts.map((a) => [a._id.toString(), a.accountNumber]));
   const accountLabel = (accountId: unknown) => (accountId ? (accountNumberById.get(String(accountId)) ?? "") : "");
 
-  const activeSubByAccount = new Map<string, (typeof subs)[number]>();
+  type PlanLean = {
+    _id: { toString(): string };
+    name: string;
+    provider: string;
+    monthlyPrice: number;
+    currency?: string | null;
+    dataAllowanceGB?: number | null;
+  };
+  const planOf = (s: (typeof subs)[number] | undefined) => (s?.plan as unknown as PlanLean | null | undefined) ?? null;
+  const activeSubs = subs.filter((s) => s.status === "ACTIVE");
+  const currentPeriod = currentPeriodMonth();
+
+  // Names saved with a plan, falling back to SLASH for vessels without one.
+  const vesselNames = new Map<string, string>();
   for (const s of subs) {
-    if (s.status === "ACTIVE" && s.customerAccount && !activeSubByAccount.has(s.customerAccount.toString())) {
-      activeSubByAccount.set(s.customerAccount.toString(), s);
-    }
+    if (s.vesselId && s.vesselName && !vesselNames.has(s.vesselId)) vesselNames.set(s.vesselId, s.vesselName);
   }
+  const unnamed = accounts.flatMap((a) => a.starlinkVesselIds ?? []).filter((v) => v && !vesselNames.has(v));
+  await Promise.all(
+    unnamed.map(async (vesselId) => {
+      const name = await lookupVesselName(vesselId);
+      if (name) vesselNames.set(vesselId, name);
+    })
+  );
+
   const invoiceCountByAccount = new Map<string, number>();
   for (const inv of invoices) {
     const key = inv.customerAccount?.toString();
@@ -68,25 +92,67 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
   }
 
   const accountRows: CustomerAccountRow[] = accounts.map((a) => {
-    const sub = activeSubByAccount.get(a._id.toString());
-    const plan = sub?.plan as unknown as { _id: { toString(): string }; name: string } | null;
+    const accountId = a._id.toString();
+    const vesselIds = (a.starlinkVesselIds ?? []).filter(Boolean);
+    const accountUsage = usageRecords.filter((u) => u.customerAccount?.toString() === accountId && u.periodMonth === currentPeriod);
+    const legacySub = activeSubs.find((s) => s.customerAccount?.toString() === accountId && !s.vesselId);
+    const legacyPlan = planOf(legacySub);
     return {
-      id: a._id.toString(),
+      id: accountId,
       accountNumber: a.accountNumber,
       name: a.name ?? "",
       status: a.status ?? "ACTIVE",
-      starlinkVesselIds: a.starlinkVesselIds ?? [],
+      starlinkVesselIds: vesselIds,
+      vessels: vesselIds.map((vesselId): AccountVesselRow => {
+        const sub = activeSubs.find((s) => s.vesselId === vesselId && s.customerAccount?.toString() === accountId);
+        const plan = planOf(sub);
+        const usage = resolveVesselUsage(accountUsage, vesselId, vesselIds);
+        return {
+          accountId,
+          accountNumber: a.accountNumber,
+          vesselId,
+          vesselName: vesselNames.get(vesselId) ?? "",
+          planId: plan?._id.toString() ?? "",
+          planName: plan?.name ?? "",
+          monthlyPrice: plan?.monthlyPrice ?? 0,
+          currency: plan?.currency ?? "USD",
+          dataAllowanceGB: plan?.dataAllowanceGB ?? null,
+          staticIp: sub?.staticIp ?? "",
+          usedGB: usage ? toGB(usage.volumeDataBytes) : null,
+        };
+      }),
       slashAccountNumber: a.slashAccountNumber ?? "",
       iccids: a.iccids ?? [],
       cardName: a.cardName ?? "",
       allowedProductCodes: a.allowedProductCodes ?? [],
+      alertEmails: a.alertEmails ?? [],
       notes: a.notes ?? "",
-      planId: plan?._id.toString() ?? "",
-      planName: plan?.name ?? "",
-      staticIp: sub?.staticIp ?? "",
-      invoiceCount: invoiceCountByAccount.get(a._id.toString()) ?? 0,
+      accountPlan: legacyPlan
+        ? { planId: legacyPlan._id.toString(), planName: legacyPlan.name, staticIp: legacySub?.staticIp ?? "" }
+        : null,
+      invoiceCount: invoiceCountByAccount.get(accountId) ?? 0,
       createdAt: (a.createdAt as Date | undefined)?.toISOString() ?? "",
     };
+  });
+
+  // Customer usage = the sum over every vessel on every account.
+  const totalsByPeriod = aggregateByPeriod(usageRecords);
+  const usageTotals: UsageTotalRow[] = Array.from(totalsByPeriod.entries())
+    .map(([periodMonth, t]) => ({ periodMonth, dataGB: toGB(t.volumeDataBytes), voiceMin: t.volumeMin, sms: t.volumeMsg }))
+    .sort((a, b) => b.periodMonth.localeCompare(a.periodMonth));
+
+  // Keep the snapshots current without making the admin wait for SLASH.
+  after(async () => {
+    for (const a of accounts) {
+      const accountVesselIds = (a.starlinkVesselIds ?? []).filter(Boolean);
+      await syncAccountUsage({
+        customerId: id,
+        accountId: a._id.toString(),
+        accountVesselIds,
+        periodMonth: currentPeriod,
+        maxAgeMs: 60 * 60 * 1000,
+      });
+    }
   });
 
   const now = new Date().getTime();
@@ -108,18 +174,11 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
   });
   const portalUsers: PortalUserRow[] = [toPortalUser(customer, true), ...extraUsers.map((u) => toPortalUser(u, false))];
 
-  const firstAccountSub = accounts[0] ? activeSubByAccount.get(accounts[0]._id.toString()) : undefined;
-  const firstPlan = firstAccountSub?.plan as unknown as { _id: { toString(): string }; name: string } | null;
-  const currentPeriod = (() => {
-    const d = new Date();
-    return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
-  })();
-
   const detail: CustomerDetail = {
     ...toCustomerRow(customer, {
       accountNumbers: accounts.map((a) => a.accountNumber),
-      plan: firstPlan ? { planId: firstPlan._id.toString(), planName: firstPlan.name, staticIp: firstAccountSub?.staticIp ?? "" } : null,
-      usage: usageRecords.find((u) => u.periodMonth === currentPeriod) ?? null,
+      planName: planLabel(activeSubs.map((s) => planOf(s)?.name)),
+      usage: totalsByPeriod.get(currentPeriod) ?? null,
       starlinkVesselId: customer.starlinkVesselId || accounts[0]?.starlinkVesselIds?.[0] || null,
     }),
     mustChangePassword: Boolean(customer.mustChangePassword),
@@ -128,6 +187,8 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
       (s): SubscriptionRow => ({
         id: s._id.toString(),
         accountNumber: accountLabel(s.customerAccount),
+        vesselId: s.vesselId ?? "",
+        vesselName: s.vesselName || (vesselNames.get(s.vesselId ?? "") ?? ""),
         planName: (s.plan as unknown as { name: string } | null)?.name ?? "Unknown plan",
         planProvider: (s.plan as unknown as { provider: string } | null)?.provider ?? "",
         monthlyPrice: (s.plan as unknown as { monthlyPrice: number } | null)?.monthlyPrice ?? 0,
@@ -144,8 +205,10 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
   const usageHistory: UsageHistoryRow[] = usageRecords.map((u) => ({
     accountId: u.customerAccount?.toString() ?? "",
     accountNumber: accountLabel(u.customerAccount),
+    vesselId: u.vesselId ?? "",
+    vesselName: vesselNames.get(u.vesselId ?? "") ?? "",
     periodMonth: u.periodMonth,
-    volumeDataGB: toGB(u.volumeDataBytes),
+    volumeDataGB: toGB(effectiveDataBytes(u)),
     volumeMin: u.volumeMin ?? 0,
     volumeMsg: u.volumeMsg ?? 0,
     volumeInBundleGB: toGB(u.volumeInBundleBytes),
@@ -210,6 +273,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
       accounts={accountRows}
       portalUsers={portalUsers}
       usageHistory={usageHistory}
+      usageTotals={usageTotals}
       invoices={invoiceRows}
       cdrRecords={cdrRows}
       activity={activityRows}

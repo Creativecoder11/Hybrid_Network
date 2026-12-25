@@ -80,7 +80,7 @@ export function EditBillModal({
               defaultValue={invoice.subtotal}
               required
             />
-            <p className="mt-1 text-[11px] text-text-muted">Pre-tax — tax is recalculated automatically.</p>
+            <p className="mt-1 text-[11px] text-text-muted">Before tax. On an itemized bill, a new amount is added as a “Manual adjustment” line.</p>
           </div>
           <div>
             <Label required>Due Date</Label>

@@ -17,7 +17,9 @@ import { getAuthorizedUser } from "@/lib/auth/dal";
 import { generateCustomerId } from "@/lib/utils/ids";
 import { sendCustomerInvitation } from "@/lib/auth/temporaryCredentials";
 import { parseList } from "@/lib/validations/account";
-import { validateVesselIds } from "@/lib/accounts/vessels";
+import { lookupVesselName, validateVesselIds } from "@/lib/accounts/vessels";
+import { setVesselPlan } from "@/lib/accounts/vesselPlans";
+import { effectiveDataBytes, toGB } from "@/lib/usage/aggregate";
 import { createCustomerSchema, updateCustomerSchema, manualUsageSchema } from "@/lib/validations/customer";
 
 export type ActionState =
@@ -94,12 +96,31 @@ export async function createCustomerAction(
   const admin = await getAuthorizedUser(["SUPER_ADMIN", "SUB_ADMIN"]);
   if (!admin) return { error: "You're not authorized to perform this action." };
 
+  const vesselPlanIds = formData.getAll("vesselPlanId");
+  const vesselStaticIps = formData.getAll("vesselStaticIp");
+  const rawVessels = formData
+    .getAll("vesselId")
+    .map((id, i) => ({
+      vesselId: String(id).trim(),
+      planId: String(vesselPlanIds[i] ?? "").trim() || null,
+      staticIp: String(vesselStaticIps[i] ?? "").trim(),
+    }))
+    // Ignore completely untouched blank rows (no vessel ID, no plan, no IP).
+    .filter((v) => v.vesselId !== "" || v.planId !== null || v.staticIp !== "");
+
+  const legacyVesselId = str(formData, "starlinkVesselId");
+  const vesselsInput =
+    rawVessels.length > 0
+      ? rawVessels
+      : legacyVesselId
+        ? [{ vesselId: legacyVesselId, planId: null, staticIp: "" }]
+        : [];
+
   const parsed = createCustomerSchema.safeParse({
     ...profileFields(formData),
     accountNumbers: parseList(str(formData, "accountNumbers")),
-    starlinkVesselId: str(formData, "starlinkVesselId"),
-    planId: str(formData, "planId"),
-    staticIp: str(formData, "staticIp"),
+    starlinkVesselId: legacyVesselId,
+    vessels: vesselsInput,
     trackingEnabled: formData.get("trackingEnabled") !== "false",
   });
   if (!parsed.success) {
@@ -121,10 +142,20 @@ export async function createCustomerAction(
     const taken = await CustomerAccount.findOne({ accountNumberNormalized: { $in: normalizedNumbers } }).select("accountNumber").lean();
     if (taken) return { error: `Customer Account number ${taken.accountNumber} is already in use.` };
   }
-  if (data.starlinkVesselId) {
+
+  const vesselIds = data.vessels.map((v) => v.vesselId);
+  if (vesselIds.length > 0) {
     if (data.accountNumbers.length === 0) return { error: "Add a Customer Account number to link the Starlink vessel to." };
-    const vesselError = await validateVesselIds([data.starlinkVesselId]);
+    const vesselError = await validateVesselIds(vesselIds);
     if (vesselError) return { error: vesselError };
+
+    const chosenPlanIds = Array.from(new Set(data.vessels.map((v) => v.planId).filter((id): id is string => Boolean(id))));
+    if (chosenPlanIds.length > 0) {
+      const foundPlans = await ServicePlan.countDocuments({ _id: { $in: chosenPlanIds } });
+      if (foundPlans !== chosenPlanIds.length) {
+        return { error: "A selected Service Plan no longer exists. Reload the page and choose again." };
+      }
+    }
   }
 
   const customerId = await generateCustomerId();
@@ -152,36 +183,40 @@ export async function createCustomerAction(
     accountAccessAll: true,
   });
 
-  const accounts = [];
   for (let i = 0; i < data.accountNumbers.length; i++) {
     const account = await CustomerAccount.create({
       customer: customer._id,
       accountNumber: data.accountNumbers[i],
       status: "ACTIVE",
-      starlinkVesselIds: i === 0 && data.starlinkVesselId ? [data.starlinkVesselId] : [],
+      starlinkVesselIds: i === 0 ? vesselIds : [],
       iccids: i === 0 && data.iccid ? [data.iccid] : [],
       cardName: i === 0 ? data.cardName : "",
       createdBy: admin.id,
     });
-    accounts.push(account);
     await ActivityLog.create({
       actor: admin.id,
       targetCustomer: customer._id,
       targetAccount: account._id,
       action: "CUSTOMER_ACCOUNT_CREATED",
-      meta: { accountNumber: account.accountNumber },
+      meta: { accountNumber: account.accountNumber, vessels: i === 0 ? vesselIds : [] },
     });
-  }
 
-  if (data.planId && mongoose.isValidObjectId(data.planId) && accounts[0]) {
-    await Subscription.create({
-      customer: customer._id,
-      customerAccount: accounts[0]._id,
-      plan: data.planId,
-      status: "ACTIVE",
-      staticIp: data.staticIp,
-      terminalIds: data.iccid ? [data.iccid] : [],
-    });
+    if (i === 0 && data.vessels.length > 0) {
+      const names = await Promise.all(data.vessels.map((v) => lookupVesselName(v.vesselId)));
+      for (let j = 0; j < data.vessels.length; j++) {
+        const v = data.vessels[j];
+        if (!v.planId) continue;
+        await setVesselPlan({
+          customerId: customer._id.toString(),
+          accountId: account._id.toString(),
+          vesselId: v.vesselId,
+          vesselName: names[j],
+          planId: v.planId,
+          staticIp: v.staticIp,
+          actorId: admin.id,
+        });
+      }
+    }
   }
 
   await ActivityLog.create({
@@ -235,18 +270,12 @@ export async function updateCustomerAction(
   if (!mongoose.isValidObjectId(id)) return { error: "Missing customer id." };
 
   const rawAccountNumbers = parseList(str(formData, "accountNumbers"));
-  const starlinkVesselId = str(formData, "starlinkVesselId");
-  const planId = str(formData, "planId");
-  const staticIp = str(formData, "staticIp");
 
   const parsed = updateCustomerSchema.safeParse({
     id,
     ...profileFields(formData),
     status: (str(formData, "status") || undefined) as "ACTIVE" | "SUSPENDED" | "INVITED" | undefined,
     accountNumbers: rawAccountNumbers,
-    starlinkVesselId,
-    planId,
-    staticIp,
     trackingEnabled: formData.has("trackingEnabled") ? formData.get("trackingEnabled") !== "false" : undefined,
   });
   if (!parsed.success) {
@@ -277,11 +306,6 @@ export async function updateCustomerAction(
     if (taken) return { error: `Customer Account number ${taken.accountNumber} is already in use by another customer.` };
   }
 
-  if (data.starlinkVesselId) {
-    const vesselError = await validateVesselIds([data.starlinkVesselId]);
-    if (vesselError) return { error: vesselError };
-  }
-
   const before = { name: customer.name, email: customer.email, status: customer.status };
 
   customer.name = data.name ?? customer.name;
@@ -297,7 +321,6 @@ export async function updateCustomerAction(
   customer.imei = data.imei ?? customer.imei;
   customer.service = data.service ?? customer.service;
   customer.vendor = data.vendor ?? customer.vendor;
-  customer.starlinkVesselId = data.starlinkVesselId ?? customer.starlinkVesselId;
   const trackingBefore = customer.trackingEnabled !== false;
   if (data.trackingEnabled !== undefined) {
     customer.trackingEnabled = data.trackingEnabled;
@@ -339,7 +362,6 @@ export async function updateCustomerAction(
       if (existingAccounts[i]) {
         existingAccounts[i].accountNumber = accNum;
         if (i === 0) {
-          existingAccounts[0].starlinkVesselIds = data.starlinkVesselId ? [data.starlinkVesselId] : [];
           if (data.iccid) existingAccounts[0].iccids = [data.iccid];
           if (data.cardName) existingAccounts[0].cardName = data.cardName;
         }
@@ -349,7 +371,6 @@ export async function updateCustomerAction(
           customer: customer._id,
           accountNumber: accNum,
           status: "ACTIVE",
-          starlinkVesselIds: i === 0 && data.starlinkVesselId ? [data.starlinkVesselId] : [],
           iccids: i === 0 && data.iccid ? [data.iccid] : [],
           cardName: i === 0 ? data.cardName : "",
           createdBy: admin.id,
@@ -365,70 +386,29 @@ export async function updateCustomerAction(
       }
     }
 
-    // Clean up extra accounts if they are safe to delete
+    // Clean up extra accounts if they are safe to delete. An account with
+    // vessels carries plans, so it has to be removed from the Accounts tab.
     if (existingAccounts.length > accountNumbers.length) {
       for (let i = accountNumbers.length; i < existingAccounts.length; i++) {
         const extraAccount = existingAccounts[i];
+        if (extraAccount.starlinkVesselIds.length > 0) continue;
         const [invCount, usageCount, cdrCount] = await Promise.all([
           Invoice.collection.countDocuments({ customerAccount: extraAccount._id }),
-          UsageRecord.countDocuments({ customerAccount: extraAccount._id }),
+          UsageRecord.countDocuments({ customerAccount: extraAccount._id, source: { $ne: "SLASH" } }),
           CdrRecord.countDocuments({ customerAccount: extraAccount._id }),
         ]);
         if (invCount === 0 && usageCount === 0 && cdrCount === 0) {
           await Subscription.deleteMany({ customerAccount: extraAccount._id });
+          await UsageRecord.deleteMany({ customerAccount: extraAccount._id });
           await User.updateMany({ accountAccess: extraAccount._id }, { $pull: { accountAccess: extraAccount._id } });
           await CustomerAccount.deleteOne({ _id: extraAccount._id });
         }
       }
     }
   } else if (existingAccounts.length > 0) {
-    if (data.starlinkVesselId !== undefined) {
-      existingAccounts[0].starlinkVesselIds = data.starlinkVesselId ? [data.starlinkVesselId] : [];
-    }
     if (data.iccid) existingAccounts[0].iccids = [data.iccid];
     if (data.cardName) existingAccounts[0].cardName = data.cardName;
     await existingAccounts[0].save();
-  }
-
-  // Sync Subscription for the primary account
-  const primaryAccount = existingAccounts[0] || (await CustomerAccount.findOne({ customer: customer._id }).sort({ createdAt: 1 }));
-  if (primaryAccount) {
-    const activeSub = await Subscription.findOne({
-      customer: customer._id,
-      customerAccount: primaryAccount._id,
-      status: "ACTIVE",
-    }).sort({ createdAt: -1 });
-
-    if (data.planId && mongoose.isValidObjectId(data.planId) && (await ServicePlan.exists({ _id: data.planId }))) {
-      if (activeSub) {
-        if (activeSub.plan.toString() !== data.planId) {
-          await ActivityLog.create({
-            actor: admin.id,
-            targetCustomer: customer._id,
-            targetAccount: primaryAccount._id,
-            action: "PLAN_CHANGED",
-            meta: { from: activeSub.plan.toString(), to: data.planId },
-          });
-          activeSub.plan = data.planId as unknown as typeof activeSub.plan;
-        }
-        activeSub.staticIp = data.staticIp ?? "";
-        if (data.iccid) activeSub.terminalIds = [data.iccid];
-        await activeSub.save();
-      } else {
-        await Subscription.create({
-          customer: customer._id,
-          customerAccount: primaryAccount._id,
-          plan: data.planId,
-          status: "ACTIVE",
-          staticIp: data.staticIp ?? "",
-          terminalIds: data.iccid ? [data.iccid] : [],
-        });
-      }
-    } else if (activeSub) {
-      activeSub.staticIp = data.staticIp ?? "";
-      if (data.iccid) activeSub.terminalIds = [data.iccid];
-      await activeSub.save();
-    }
   }
 
   await ActivityLog.create({
@@ -582,6 +562,7 @@ export async function updateManualUsageAction(
   const parsed = manualUsageSchema.safeParse({
     customerId: str(formData, "customerId"),
     customerAccountId: str(formData, "customerAccountId"),
+    vesselId: str(formData, "vesselId"),
     periodMonth: str(formData, "periodMonth"),
     volumeDataBytes: gb("volumeDataBytesGb"),
     volumeMin: numOrUndefined(formData, "volumeMin"),
@@ -599,18 +580,30 @@ export async function updateManualUsageAction(
   }
 
   await connectDB();
-  const { customerId, customerAccountId, periodMonth, ...fields } = parsed.data;
-  const account = await CustomerAccount.findOne({ _id: customerAccountId, customer: customerId }).select("_id").lean();
+  const { customerId, customerAccountId, vesselId, periodMonth, ...fields } = parsed.data;
+  const account = await CustomerAccount.findOne({ _id: customerAccountId, customer: customerId })
+    .select("starlinkVesselIds")
+    .lean();
   if (!account) return { error: "Customer Account not found for this customer." };
 
-  const filter = { customer: customerId, customerAccount: customerAccountId, periodMonth };
+  const filter = { customer: customerId, customerAccount: customerAccountId, vesselId, periodMonth };
   const existing = await UsageRecord.findOne(filter);
   const before = existing ? existing.toObject() : null;
+  // Rows of a vessel that has since been unlinked can still be corrected.
+  if (vesselId && !existing && !account.starlinkVesselIds.includes(vesselId)) {
+    return { error: "This vessel is not linked to the account." };
+  }
+  // The form is pre-filled with the current figure. Submitting it unchanged
+  // must not freeze a live SLASH reading into a manual value.
+  if (existing && fields.volumeDataBytes !== undefined && toGB(fields.volumeDataBytes) === toGB(effectiveDataBytes(existing))) {
+    fields.volumeDataBytes = undefined;
+  }
 
   const update: Record<string, unknown> = { lastUpdatedBy: admin.id };
   for (const [k, v] of Object.entries(fields)) {
     if (v !== undefined) update[k] = v;
   }
+  if (fields.volumeDataBytes !== undefined) update.dataOverridden = true;
   update.source = before?.source === "CDR" || before?.source === "CDR+MANUAL" ? "CDR+MANUAL" : "MANUAL";
 
   const after = await UsageRecord.findOneAndUpdate(
@@ -624,10 +617,11 @@ export async function updateManualUsageAction(
     targetCustomer: customerId,
     targetAccount: customerAccountId,
     action: "USAGE_MANUAL_UPDATE",
-    meta: { periodMonth, before, after: after.toObject() },
+    meta: { vesselId, periodMonth, before, after: after.toObject() },
   });
 
   revalidatePath(`/admin/customers/${customerId}`);
+  revalidatePath("/portal", "layout");
   return { success: `Usage for ${periodMonth} updated.` };
 }
 

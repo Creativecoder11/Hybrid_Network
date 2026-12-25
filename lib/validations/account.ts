@@ -18,20 +18,35 @@ export const accountNumberField = z
 
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Invalid id");
 
+/** One vessel on the account form, with its own plan. */
+export const accountVesselSchema = z.object({
+  vesselId: z.string().trim().min(1, "Enter a Vessel ID for every vessel, or remove the empty row.").max(100),
+  planId: objectId.nullable().default(null),
+  staticIp: z.string().trim().max(64).optional().default(""),
+});
+
+export const vesselPlanSchema = accountVesselSchema.extend({ accountId: objectId });
+
 export const customerAccountSchema = z.object({
   id: objectId.optional(),
   customerId: objectId,
   accountNumber: accountNumberField,
   name: z.string().trim().max(120).optional().default(""),
   status: z.enum(CUSTOMER_ACCOUNT_STATUSES).default("ACTIVE"),
-  starlinkVesselIds: z.array(z.string().trim().min(1).max(100)).max(50).default([]),
+  vessels: z
+    .array(accountVesselSchema)
+    .max(50)
+    .default([])
+    .refine((v) => new Set(v.map((x) => x.vesselId)).size === v.length, "The same Vessel ID is listed twice."),
   slashAccountNumber: z.string().trim().max(64).optional().default(""),
   iccids: z.array(z.string().trim().min(1).max(64)).max(100).default([]),
   cardName: z.string().trim().max(120).optional().default(""),
   allowedProductCodes: z.array(z.string().trim().min(1).max(64)).max(200).default([]),
+  alertEmails: z
+    .array(z.email("Enter valid alert email addresses").transform((e) => e.toLowerCase().trim()))
+    .max(30)
+    .default([]),
   notes: z.string().max(2000).optional().default(""),
-  planId: z.string().optional().nullable(),
-  staticIp: z.string().trim().max(64).optional().default(""),
 });
 export type CustomerAccountInput = z.infer<typeof customerAccountSchema>;
 

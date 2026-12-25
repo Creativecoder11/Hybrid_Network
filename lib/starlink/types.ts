@@ -113,6 +113,22 @@ export type SlashVesselConnectivityStatusResponse = {
   connectivityStats: unknown[];
 };
 
+// GET /vessels/{vesselId}/connectivity/history (models.ConnectivityHistoryPoint).
+// Periods in which the vessel sent nothing are left out by the API. Speeds are
+// averages per dish.
+export type SlashConnectivityHistoryPoint = {
+  timestamp: string;
+  avgUptimePercent?: number | null;
+  avgDownlinkMbps?: number | null;
+  avgUplinkMbps?: number | null;
+  activeTerminals?: number | null;
+};
+
+export type SlashVesselConnectivityHistoryResponse = {
+  vesselId: string;
+  historyPoints: SlashConnectivityHistoryPoint[] | null;
+};
+
 // GET /alerts/user-terminals — one alert EPISODE per (device, account, alert)
 // in the requested window (models.UserTerminalAlert in the official spec).
 export type SlashAlertEpisode = {

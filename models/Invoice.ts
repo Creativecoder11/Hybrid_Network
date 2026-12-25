@@ -18,6 +18,15 @@ const LineItemSchema = new Schema(
     unitPrice: { type: Number, default: 0 },
     amount: { type: Number, default: 0 },
 
+    // Which vessel and plan produced this charge. Snapshots: a printed invoice
+    // must not change when the plan or vessel is edited later.
+    vesselId: { type: String, default: "" },
+    vesselName: { type: String, default: "" },
+    planId: { type: Schema.Types.ObjectId, ref: "ServicePlan", default: null },
+    planName: { type: String, default: "" },
+    /** The vessel's data usage for the billing period. */
+    usageGB: { type: Number, default: null },
+
     // Populated only for line items generated from a priced CDR charge
     // record — preserved here (rather than just referenced) so the invoice
     // stays a correct audit trail even if the source Retail Plan changes later.
@@ -40,6 +49,8 @@ const InvoiceSchema = new Schema(
     // so the printed tax invoice never changes if the account is edited later.
     customerAccount: { type: Schema.Types.ObjectId, ref: "CustomerAccount", default: null, index: true },
     accountNumber: { type: String, default: "" },
+    // Set only when the bill covers a single subscription; a consolidated bill
+    // identifies its vessels and plans on the line items.
     subscription: { type: Schema.Types.ObjectId, ref: "Subscription", default: null },
     periodMonth: { type: String, required: true },
     issueDate: { type: Date, required: true, default: Date.now },

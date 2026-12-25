@@ -10,7 +10,7 @@ export type PortalAccountOption = {
   status: "ACTIVE" | "SUSPENDED" | "CLOSED";
 };
 
-/** Hybrid Networks subscription on the account (database). */
+/** Hybrid Networks plan of one vessel (database). */
 export type PortalPlanInfo = {
   planName: string;
   provider: string;
@@ -27,6 +27,22 @@ export type PortalPlanInfo = {
   terminalIds: string[];
 };
 
+/**
+ * One vessel with its Hybrid Networks plan, allowance and usage this month.
+ * vesselId is "" for a plan held by the account itself (no vessels linked).
+ */
+export type PortalVesselPlan = {
+  vesselId: string;
+  vesselName: string;
+  plan: PortalPlanInfo | null;
+  /** Billable data recorded this month; null when nothing is recorded yet. */
+  usedGB: number | null;
+  usedVoiceMin: number;
+  /** Derived from the vessel's linked terminal(s), when available. */
+  onlineStatus?: "ONLINE" | "OFFLINE" | "UNKNOWN";
+  terminalId?: string | null;
+};
+
 /** Current-cycle usage for one service line (SLASH data-usage/current). */
 export type PortalServiceLineUsage = {
   priorityGB: number;
@@ -34,6 +50,8 @@ export type PortalServiceLineUsage = {
   optInPriorityGB: number;
   nonBillableGB: number;
   totalGB: number;
+  /** Priority + standard: the data that counts towards the plan. */
+  billableGB: number;
   billingCycleStart: string;
   billingCycleEnd: string;
   lastUpdatedAt: string | null;
@@ -42,13 +60,13 @@ export type PortalServiceLineUsage = {
 /**
  * Starlink service-line plan (SLASH service-plan). Price is deliberately not
  * included: SLASH returns the wholesale price, which is not the customer's.
+ * Its plan name is left out too: that is an internal Starlink product code.
  */
 export type PortalServiceLinePlan = {
   vesselId: string;
   serviceLineNumber: string;
   displayName: string;
   serviceLineActive: boolean | null;
-  planName: string | null;
   allocatedDataGB: number | null;
   priorityDataGB: number | null;
   standardDataGB: number | null;
@@ -66,7 +84,7 @@ export type PortalServiceLinePlan = {
   error: string | null;
 };
 
-/** CDR-derived usage for one month (database). */
+/** Recorded usage for one month, summed over the account's vessels (database). */
 export type PortalUsageInfo = {
   periodMonth: string;
   volumeDataGB: number;
@@ -113,12 +131,6 @@ export type PortalTerminalSummary = {
   terminals: PortalTerminalStatusRow[];
 };
 
-export type PortalUsageHistoryRow = {
-  periodMonth: string;
-  volumeDataGB: number;
-  volumeMin: number;
-};
-
 /** One day of SLASH data-usage/history, summed across the account's service lines. */
 export type PortalDailyUsageRow = {
   date: string;
@@ -126,6 +138,12 @@ export type PortalDailyUsageRow = {
   standardGB: number;
   nonBillableGB: number;
   totalGB: number;
+};
+
+/** Estimated data for one clock hour, all vessels together. */
+export type PortalHourlyUsageRow = {
+  hour: string;
+  dataGB: number;
 };
 
 /** What the Pay Now dialog shows — everything comes from the selected invoice + Settings. */

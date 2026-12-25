@@ -230,7 +230,7 @@ export function TerminalDetailClient({
                     <p className="mb-1 text-xs font-bold uppercase tracking-wider text-accent-green">Network Performance</p>
                     <p className="mb-3 text-xs text-text-muted">
                       {terminal.network.measuredAt
-                        ? `Latest SLASH telemetry sample: ${formatDateTime(terminal.network.measuredAt)}. Metrics the API doesn't report show "Not available".`
+                        ? `Latest SLASH telemetry sample: ${formatDateTime(terminal.network.measuredAt)}. Downlink and uplink are the traffic at that moment, not the maximum speed.`
                         : "No telemetry sample available for this terminal."}
                     </p>
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -240,8 +240,11 @@ export function TerminalDetailClient({
                       <MetricTile label="Ping Drop Rate" value={fmtPct(terminal.network.packetLossPct, 2)} />
                       <MetricTile label="Obstruction" value={fmtPct(terminal.network.obstructionPct, 1)} />
                       <MetricTile label="Uptime (since boot)" value={fmtUptime(terminal.network.uptimeSeconds)} />
-                      <MetricTile label="Uptime (30d)" value={fmtPct(terminal.network.uptimePct, 1)} />
-                      <MetricTile label="Link Quality" value={terminal.network.linkQuality ?? NOT_AVAILABLE} />
+                      <MetricTile
+                        label="Vessel Uptime (30d avg)"
+                        value={fmtPct(terminal.network.uptimePct, 1)}
+                        sub={terminal.network.uptimeDaysReported !== null ? `${terminal.network.uptimeDaysReported} of 30 days have data` : undefined}
+                      />
                     </div>
                   </CardContent>
                 </Card>

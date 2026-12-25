@@ -9,16 +9,14 @@ import { UsageRecord } from "@/models/UsageRecord";
 import { getCurrentUser } from "@/lib/auth/dal";
 import { CustomersPageClient } from "@/components/admin/CustomersPageClient";
 import { toCustomerRow, escapeRegex } from "@/lib/admin/customerRows";
+import { aggregateByPeriod } from "@/lib/usage/aggregate";
+import { currentPeriodMonth } from "@/lib/usage/period";
+import { planLabel } from "@/lib/billing/vesselLines";
 import type { CustomerRow, PlanOption } from "@/lib/types/admin";
 
 export const metadata: Metadata = {
   title: "Customers | Hybrid Networks Admin",
 };
-
-function currentPeriodMonth(): string {
-  const d = new Date();
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
 
 export default async function CustomersPage({
   searchParams,
@@ -56,24 +54,34 @@ export default async function CustomersPage({
   const sortSpec: Record<string, 1 | -1> =
     sort === "date_asc" ? { createdAt: 1 } : sort === "name_asc" ? { name: 1 } : { createdAt: -1 };
 
-  const [total, customers, allPlans] = await Promise.all([
+  const [total, customers] = await Promise.all([
     User.countDocuments(filter),
     User.find(filter)
       .sort(sortSpec)
       .skip((page - 1) * pageSize)
       .limit(pageSize)
       .lean(),
-    ServicePlan.find({ isActive: true }).sort({ name: 1 }).lean(),
   ]);
 
   const customerIds = customers.map((c) => c._id);
   const periodMonth = currentPeriodMonth();
 
-  const [accounts, subs, usageRecords] = await Promise.all([
+  const [accounts, subs, usageRecords, activePlans] = await Promise.all([
     CustomerAccount.find({ customer: { $in: customerIds } }).select("customer accountNumber starlinkVesselIds").sort({ createdAt: 1 }).lean(),
     Subscription.find({ customer: { $in: customerIds }, status: "ACTIVE" }).populate("plan").sort({ createdAt: 1 }).lean(),
     UsageRecord.find({ customer: { $in: customerIds }, periodMonth }).lean(),
+    ServicePlan.find({ isActive: true }).sort({ name: 1 }).lean(),
   ]);
+
+  const plans: PlanOption[] = activePlans.map((p) => ({
+    id: p._id.toString(),
+    name: p.name,
+    provider: p.provider,
+    monthlyPrice: p.monthlyPrice,
+    currency: p.currency,
+    sharedRatio: p.sharedRatio ?? "",
+    speedMbps: p.speedMbps ?? null,
+  }));
 
   const accountsByCustomer = new Map<string, string[]>();
   const vesselByCustomer = new Map<string, string>();
@@ -85,28 +93,24 @@ export default async function CustomersPage({
     }
   }
 
-  const subByCustomer = new Map<string, { planId: string; planName: string; staticIp: string }>();
+  const planNamesByCustomer = new Map<string, string[]>();
   for (const s of subs) {
-    const plan = s.plan as unknown as { _id: string; name: string } | null;
-    if (plan && !subByCustomer.has(s.customer.toString())) {
-      subByCustomer.set(s.customer.toString(), {
-        planId: plan._id.toString(),
-        planName: plan.name,
-        staticIp: s.staticIp ?? "",
-      });
-    }
+    const plan = s.plan as unknown as { name: string } | null;
+    const key = s.customer.toString();
+    if (plan) planNamesByCustomer.set(key, [...(planNamesByCustomer.get(key) ?? []), plan.name]);
   }
 
-  const usageByCustomer = new Map<string, (typeof usageRecords)[number]>();
+  const usageByCustomer = new Map<string, typeof usageRecords>();
   for (const u of usageRecords) {
-    if (!usageByCustomer.has(u.customer.toString())) usageByCustomer.set(u.customer.toString(), u);
+    const key = u.customer.toString();
+    usageByCustomer.set(key, [...(usageByCustomer.get(key) ?? []), u]);
   }
 
   const rows: CustomerRow[] = customers.map((c) =>
     toCustomerRow(c, {
       accountNumbers: accountsByCustomer.get(c._id.toString()) ?? [],
-      plan: subByCustomer.get(c._id.toString()) ?? null,
-      usage: usageByCustomer.get(c._id.toString()) ?? null,
+      planName: planLabel(planNamesByCustomer.get(c._id.toString()) ?? []),
+      usage: aggregateByPeriod(usageByCustomer.get(c._id.toString()) ?? []).get(periodMonth) ?? null,
       starlinkVesselId: vesselByCustomer.get(c._id.toString()) ?? null,
     })
   );
@@ -134,16 +138,6 @@ export default async function CustomersPage({
     suspended: suspendedCount,
     suspendedRate: totalCustomers > 0 ? (suspendedCount / totalCustomers) * 100 : 0,
   };
-
-  const plans: PlanOption[] = allPlans.map((p) => ({
-    id: p._id.toString(),
-    name: p.name,
-    provider: p.provider,
-    monthlyPrice: p.monthlyPrice,
-    currency: p.currency,
-    sharedRatio: p.sharedRatio ?? "",
-    speedMbps: p.speedMbps ?? null,
-  }));
 
   return (
     <CustomersPageClient

@@ -23,17 +23,18 @@ function getTransporter(): Transporter | null {
 }
 
 export async function sendMail(options: {
-  to: string;
+  to: string | string[];
   subject: string;
   html: string;
   attachments?: { filename: string; content: Buffer }[];
 }) {
   const t = getTransporter();
+  const recipientDisplay = Array.isArray(options.to) ? options.to.join(", ") : options.to;
 
   if (!t) {
     const linkMatch = options.html.match(/href="([^"]+)"/);
     console.log(
-      `\n[email:dev-mode] SMTP not configured — would send "${options.subject}" to ${options.to}` +
+      `\n[email:dev-mode] SMTP not configured — would send "${options.subject}" to ${recipientDisplay}` +
         (linkMatch ? `\n[email:dev-mode] Link: ${linkMatch[1]}\n` : "\n")
     );
     return { delivered: false, devMode: true };

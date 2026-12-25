@@ -1,14 +1,15 @@
 "use client";
 
-import { useActionState, useEffect, type ReactNode } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState, type ReactNode } from "react";
+import { Plus, Trash2 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
 import { Select } from "@/components/ui/Select";
 import { Label } from "@/components/ui/Label";
 import { Button } from "@/components/ui/Button";
+import { PlanSelect } from "@/components/admin/PlanSelect";
 import { saveCustomerAccountAction } from "@/lib/actions/accounts";
-import { formatCurrency } from "@/lib/utils/format";
 import type { ActionState } from "@/lib/actions/customers";
 import type { CustomerAccountRow, PlanOption } from "@/lib/types/admin";
 
@@ -22,6 +23,8 @@ function Field({ label, hint, required, children }: { label: string; hint?: stri
   );
 }
 
+type VesselFormRow = { key: number; vesselId: string; vesselName: string; planId: string; planName: string; staticIp: string };
+
 export function CustomerAccountFormModal({
   customerId,
   account,
@@ -34,6 +37,27 @@ export function CustomerAccountFormModal({
   onClose: () => void;
 }) {
   const [state, formAction, isPending] = useActionState<ActionState, FormData>(saveCustomerAccountAction, undefined);
+
+  const [vessels, setVessels] = useState<VesselFormRow[]>(() =>
+    (account?.vessels ?? []).map((v, key) => ({ ...v, key }))
+  );
+  const nextKey = useRef(vessels.length);
+
+  function addVessel() {
+    // The first vessel takes over a plan still held by the account itself.
+    const inherited = vessels.length === 0 ? account?.accountPlan : null;
+    setVessels((list) => [
+      ...list,
+      {
+        key: nextKey.current++,
+        vesselId: "",
+        vesselName: "",
+        planId: inherited?.planId ?? "",
+        planName: inherited?.planName ?? "",
+        staticIp: inherited?.staticIp ?? "",
+      },
+    ]);
+  }
 
   useEffect(() => {
     if (state?.success) onClose();
@@ -57,7 +81,17 @@ export function CustomerAccountFormModal({
         </>
       }
     >
-      <form id="account-form" action={formAction} className="space-y-4">
+      <form
+        id="account-form"
+        className="space-y-4"
+        // Submitted by hand: a form `action` resets uncontrolled fields after a
+        // validation error, which would throw away the vessel rows just typed.
+        onSubmit={(e) => {
+          e.preventDefault();
+          const formData = new FormData(e.currentTarget);
+          startTransition(() => formAction(formData));
+        }}
+      >
         <input type="hidden" name="customerId" value={customerId} />
         {account && <input type="hidden" name="id" value={account.id} />}
 
@@ -75,32 +109,60 @@ export function CustomerAccountFormModal({
               <option value="CLOSED">Closed (CDR rows become unallocated)</option>
             </Select>
           </Field>
-          <Field label="Service Plan">
-            <Select name="planId" defaultValue={account?.planId ?? ""}>
-              <option value="">-- No plan --</option>
-              {plans.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({formatCurrency(p.monthlyPrice, p.currency)}/mo)
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Static IP">
-            <Input name="staticIp" defaultValue={account?.staticIp} placeholder="Optional" />
-          </Field>
         </div>
 
         <div>
           <p className="mb-2 mt-2 text-xs font-bold uppercase tracking-wider text-accent-green">Starlink / SLASH</p>
+          <p className="mb-3 text-[11px] text-text-muted">
+            Vessel IDs come from the SLASH dashboard. Each vessel has its own Service Plan and is billed on its own usage.
+            Removing a vessel here ends its plan.
+          </p>
+          <div className="mb-4 space-y-3">
+            {vessels.map((v, i) => (
+              <div key={v.key} className="rounded-xl border border-line bg-surface-raised p-3.5">
+                <div className="mb-2 flex items-center justify-between">
+                  <p className="text-xs font-semibold text-text-primary">{v.vesselName || `Vessel ${i + 1}`}</p>
+                  <button
+                    type="button"
+                    onClick={() => setVessels((list) => list.filter((x) => x.key !== v.key))}
+                    className="rounded-lg p-1.5 text-text-muted hover:bg-red/10 hover:text-red"
+                    aria-label={`Remove ${v.vesselName || v.vesselId || `vessel ${i + 1}`}`}
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <Field label="Starlink Vessel ID" required>
+                      <Input
+                        name="vesselId"
+                        defaultValue={v.vesselId}
+                        required
+                        placeholder="e.g. 019ff593-6557-785c-ac33-36d11b7f301c"
+                        className="font-mono text-xs"
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Service Plan">
+                    <PlanSelect name="vesselPlanId" plans={plans} current={v} defaultValue={v.planId} />
+                  </Field>
+                  <Field label="Static IP">
+                    <Input name="vesselStaticIp" defaultValue={v.staticIp} placeholder="Optional" />
+                  </Field>
+                </div>
+              </div>
+            ))}
+            {vessels.length === 0 && (
+              <p className="rounded-xl border border-dashed border-line px-3.5 py-4 text-center text-xs text-text-muted">
+                No vessels linked to this account.
+              </p>
+            )}
+            <Button type="button" size="sm" variant="outline" onClick={addVessel}>
+              <Plus className="size-4" />
+              Add Vessel
+            </Button>
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <Field
-                label="Starlink Vessel ID(s)"
-                hint="From the SLASH dashboard. Devices, live status, usage and location for this account come from these vessels. One per line or comma separated."
-              >
-                <Textarea name="starlinkVesselIds" rows={2} defaultValue={account?.starlinkVesselIds.join("\n")} className="font-mono text-xs" />
-              </Field>
-            </div>
             <Field label="Starlink Account Number" hint="e.g. ACC-1234567-12345-12 — needed for SLASH service-line WRITE actions.">
               <Input name="slashAccountNumber" defaultValue={account?.slashAccountNumber} className="font-mono" />
             </Field>
@@ -125,6 +187,22 @@ export function CustomerAccountFormModal({
               </Field>
             </div>
           </div>
+        </div>
+
+        <div>
+          <p className="mb-2 mt-2 text-xs font-bold uppercase tracking-wider text-accent-green">Alerts &amp; Billing Emails</p>
+          <Field
+            label="Additional Notification Emails (optional)"
+            hint="Invoices, reminders and account alerts are automatically sent to every Portal User with access to this account, plus any extra emails listed here (one per line or comma separated)."
+          >
+            <Textarea
+              name="alertEmails"
+              rows={2}
+              defaultValue={(account?.alertEmails ?? []).join("\n")}
+              placeholder="e.g. billing@company.com, ops@vessel.com"
+              className="text-xs"
+            />
+          </Field>
         </div>
 
         <Field label="Notes">

@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import { LabeledProgress } from "@/components/ui/ProgressBar";
 import { TerminalStatusDot } from "@/components/portal/TerminalStatusDot";
 import { formatDateTime, formatGB } from "@/lib/utils/format";
+import { getUsageTone } from "@/lib/utils/usageTone";
 import { fmtMbps, fmtMs, fmtPct, fmtText, fmtUptime } from "@/lib/utils/telemetry";
 import type { TerminalRecord, TerminalStatus } from "@/lib/terminals/types";
 
@@ -105,7 +106,7 @@ export function DeviceCard({ terminal, showLocation }: { terminal: TerminalRecor
             value={usedGB}
             max={allowanceGB ?? Math.max(1, usedGB)}
             displayValue={allowanceGB ? `${formatGB(usedGB * 1e9)} / ${allowanceGB} GB` : formatGB(usedGB * 1e9)}
-            tone={allowanceGB && usedGB > allowanceGB ? "red" : "green"}
+            tone={getUsageTone(usedGB, allowanceGB)}
           />
         </div>
 

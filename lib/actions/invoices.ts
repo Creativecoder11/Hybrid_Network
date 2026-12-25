@@ -5,27 +5,53 @@ import { revalidatePath } from "next/cache";
 import { connectDB } from "@/lib/db/connect";
 import { Invoice } from "@/models/Invoice";
 import { User } from "@/models/User";
-import { Subscription } from "@/models/Subscription";
-import { ServicePlan } from "@/models/ServicePlan";
-import { UsageRecord } from "@/models/UsageRecord";
 import { Settings } from "@/models/Settings";
 import { ActivityLog } from "@/models/ActivityLog";
 import { CdrChargeRecord } from "@/models/CdrChargeRecord";
 import { CustomerAccount } from "@/models/CustomerAccount";
 import { getAuthorizedUser } from "@/lib/auth/dal";
 import { generateInvoiceNumber } from "@/lib/utils/ids";
-import { computeInvoiceLineItems } from "@/lib/billing/calc";
-import { roundCurrency } from "@/lib/billing/money";
+import { applySubtotalOverride, computeInvoiceLineItems, computeTax } from "@/lib/billing/calc";
+import { buildBillingQuote } from "@/lib/billing/vesselBilling";
+import { roundCurrency, toCents } from "@/lib/billing/money";
 import { buildInvoicePdfData } from "@/lib/billing/invoiceData";
 import { renderInvoicePdf } from "@/lib/pdf/render";
 import { sendMail } from "@/lib/email/mailer";
+import { getAccountNotificationEmails } from "@/lib/accounts/recipients";
 import { invoiceEmailHtml, invoiceReminderEmailHtml } from "@/emails/templates";
 import { formatCurrency, formatDate } from "@/lib/utils/format";
-import { createInvoiceSchema, markPaidSchema, updateInvoiceSchema } from "@/lib/validations/invoice";
+import { isPastDue } from "@/lib/utils/timezone";
+import { createInvoiceSchema, markPaidSchema, resolveManualOverride, updateInvoiceSchema } from "@/lib/validations/invoice";
 import type { ActionState } from "@/lib/actions/customers";
+import type { BillingPreview } from "@/lib/types/billing";
 
 function str(formData: FormData, key: string): string {
   return String(formData.get(key) ?? "").trim();
+}
+
+/** Creating a bill reuses the usage its preview just read, so the totals match. */
+const CREATE_USAGE_MAX_AGE_MS = 30 * 60 * 1000;
+
+/** Calculates a bill without creating it. Refreshes the vessels' usage from SLASH first. */
+export async function previewInvoiceAction(input: {
+  customerId: string;
+  accountId: string;
+  vesselId: string | null;
+  periodMonth: string;
+}): Promise<{ preview: BillingPreview } | { error: string }> {
+  const admin = await getAuthorizedUser(["SUPER_ADMIN", "SUB_ADMIN"]);
+  if (!admin) return { error: "You're not authorized to perform this action." };
+  if (!/^\d{4}(0[1-9]|1[0-2])$/.test(input.periodMonth)) return { error: "Choose a billing period." };
+
+  await connectDB();
+  const result = await buildBillingQuote({
+    customerId: String(input.customerId),
+    accountId: String(input.accountId),
+    vesselId: input.vesselId ? String(input.vesselId) : null,
+    periodMonth: input.periodMonth,
+    syncMaxAgeMs: 0,
+  });
+  return "error" in result ? result : { preview: result.quote.preview };
 }
 
 export async function createInvoiceAction(
@@ -51,10 +77,13 @@ export async function createInvoiceAction(
   const parsed = createInvoiceSchema.safeParse({
     customerId: str(formData, "customerId"),
     customerAccountId: str(formData, "customerAccountId") || null,
-    subscriptionId: str(formData, "subscriptionId") || null,
+    vesselId: str(formData, "vesselId") || null,
     periodMonth: str(formData, "periodMonth"),
     dueDate: str(formData, "dueDate"),
-    amount: str(formData, "amount") || undefined,
+    manualOverride: formData.get("manualOverride") === "on",
+    overrideAmount: str(formData, "overrideAmount") || undefined,
+    expectedSubtotal: str(formData, "expectedSubtotal") || undefined,
+    allowDuplicate: formData.get("allowDuplicate") === "on",
     status: str(formData, "status") || undefined,
     extraLineItems,
     taxRate: str(formData, "taxRate") || undefined,
@@ -81,47 +110,35 @@ export async function createInvoiceAction(
     return { error: accounts.length === 0 ? "This customer has no Customer Account to bill." : "Choose which Customer Account to bill." };
   }
 
-  const subscription = await Subscription.findOne({
-    customerAccount: account._id,
-    status: "ACTIVE",
-  }).sort({ createdAt: -1 });
-  if (!subscription) return { error: `Account ${account.accountNumber} has no active subscription to bill.` };
+  const result = await buildBillingQuote({
+    customerId: customer._id.toString(),
+    accountId: account._id.toString(),
+    vesselId: parsed.data.vesselId || null,
+    periodMonth: parsed.data.periodMonth,
+    syncMaxAgeMs: CREATE_USAGE_MAX_AGE_MS,
+  });
+  if ("error" in result) return { error: result.error };
+  const { quote } = result;
 
-  const plan = await ServicePlan.findById(subscription.plan);
-  if (!plan) return { error: "The account's plan could not be found." };
+  const billedBefore = quote.preview.vessels.filter((v) => v.alreadyBilledIn.length > 0);
+  if (billedBefore.length > 0 && !parsed.data.allowDuplicate) {
+    const list = billedBefore.map((v) => `${v.vesselName} (${v.alreadyBilledIn.join(", ")})`).join("; ");
+    return { error: `Already billed for this period: ${list}. Tick “Bill again” to create another bill anyway.` };
+  }
 
-  const usage = await UsageRecord.findOne({ customerAccount: account._id, periodMonth: parsed.data.periodMonth });
+  const override = resolveManualOverride(parsed.data);
+  const { lineItems, subtotal, calculatedSubtotal } = computeInvoiceLineItems({
+    vessels: quote.vessels,
+    extraLineItems: parsed.data.extraLineItems,
+    override,
+  });
+  const expected = parsed.data.expectedSubtotal;
+  if (override === null && expected !== undefined && toCents(expected) !== toCents(quote.preview.subtotal)) {
+    return { error: "Usage or plan details changed since this was calculated. Recalculate and check the new total." };
+  }
 
-  const { lineItems, subtotal } =
-    parsed.data.amount !== undefined
-      ? {
-          lineItems: [
-            {
-              description: `${plan.name} — Monthly Subscription`,
-              quantity: 1,
-              unit: "month",
-              unitPrice: parsed.data.amount,
-              amount: parsed.data.amount,
-            },
-          ],
-          subtotal: parsed.data.amount,
-        }
-      : computeInvoiceLineItems({
-          planName: plan.name,
-          monthlyPrice: plan.monthlyPrice,
-          dataAllowanceGB: plan.dataAllowanceGB ?? null,
-          voiceMinutes: plan.voiceMinutes ?? null,
-          overageRatePerGB: plan.overageRatePerGB ?? 0,
-          overageRatePerMin: plan.overageRatePerMin ?? 0,
-          usedDataBytes: usage?.volumeDataBytes ?? 0,
-          usedVoiceMin: usage?.volumeMin ?? 0,
-          extraLineItems: parsed.data.extraLineItems,
-        });
-
-  const settings = await Settings.findOne({ key: "GLOBAL" });
-  const taxRate = parsed.data.taxRate ?? settings?.taxRate ?? 0;
-  const taxAmount = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-  const total = Math.round((subtotal + taxAmount) * 100) / 100;
+  const taxRate = parsed.data.taxRate ?? quote.taxRate;
+  const { taxAmount, total } = computeTax(subtotal, taxRate);
 
   const initialStatus = parsed.data.status ?? "DRAFT";
   const invoiceNumber = await generateInvoiceNumber();
@@ -131,17 +148,17 @@ export async function createInvoiceAction(
     customer: customer._id,
     customerAccount: account._id,
     accountNumber: account.accountNumber,
-    subscription: subscription._id,
+    subscription: quote.subscriptionId,
     periodMonth: parsed.data.periodMonth,
     issueDate: new Date(),
     dueDate: new Date(parsed.data.dueDate),
     lineItems,
     subtotal,
     taxRate,
-    taxLabel: settings?.taxLabel ?? "GST",
+    taxLabel: quote.taxLabel,
     taxAmount,
     total,
-    currency: plan.currency ?? "USD",
+    currency: quote.currency,
     status: initialStatus,
     paidDate: initialStatus === "PAID" ? new Date() : null,
     paymentMethod: initialStatus === "PAID" ? "Manual Entry" : "",
@@ -155,8 +172,11 @@ export async function createInvoiceAction(
       const pdfBuffer = await renderInvoicePdf(pdfData);
       const portalUrl = `${process.env.CUSTOMER_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/portal/bills/${invoice._id.toString()}`;
 
+      const recipients = await getAccountNotificationEmails(customer._id, account._id);
+      const to = recipients.length > 0 ? recipients : [customer.email];
+
       const mail = await sendMail({
-        to: customer.email,
+        to,
         subject: `Invoice ${invoice.invoiceNumber} from Hybrid Networks`,
         html: invoiceEmailHtml({
           name: customer.name,
@@ -171,7 +191,7 @@ export async function createInvoiceAction(
       invoice.sentAt = new Date();
       invoice.pdfGeneratedAt = new Date();
       if (invoice.status === "DRAFT") {
-        invoice.status = invoice.dueDate.getTime() < Date.now() ? "OVERDUE" : "DUE";
+        invoice.status = isPastDue(invoice.dueDate) ? "OVERDUE" : "DUE";
       }
       await invoice.save();
 
@@ -180,7 +200,7 @@ export async function createInvoiceAction(
         targetCustomer: customer._id,
         targetAccount: account._id,
         action: "INVOICE_SENT",
-        meta: { invoiceNumber: invoice.invoiceNumber, autoSentOnCreate: true, delivered: mail.delivered },
+        meta: { invoiceNumber: invoice.invoiceNumber, autoSentOnCreate: true, delivered: mail.delivered, recipients: to },
       });
     }
   } catch (err) {
@@ -192,7 +212,14 @@ export async function createInvoiceAction(
     targetCustomer: customer._id,
     targetAccount: account._id,
     action: "INVOICE_CREATED",
-    meta: { invoiceNumber, periodMonth: parsed.data.periodMonth, total, accountNumber: account.accountNumber },
+    meta: {
+      invoiceNumber,
+      periodMonth: parsed.data.periodMonth,
+      total,
+      accountNumber: account.accountNumber,
+      vesselIds: quote.vessels.map((v) => v.vesselId).filter(Boolean),
+      ...(override !== null ? { manualOverride: true, calculatedSubtotal } : {}),
+    },
   });
 
   revalidatePath("/admin/billing");
@@ -218,10 +245,12 @@ export async function sendInvoiceAction(invoiceId: string): Promise<ActionState>
   if (!pdfData) return { error: "Could not build the invoice PDF." };
 
   const pdfBuffer = await renderInvoicePdf(pdfData);
-  const portalUrl = `${process.env.NEXT_PUBLIC_APP_URL}/portal/bills/${invoiceId}`;
+  const portalUrl = `${process.env.CUSTOMER_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/portal/bills/${invoiceId}`;
+  const recipients = await getAccountNotificationEmails(customer._id, invoice.customerAccount);
+  const to = recipients.length > 0 ? recipients : [customer.email];
 
   await sendMail({
-    to: customer.email,
+    to,
     subject: `Invoice ${invoice.invoiceNumber} from Hybrid Networks`,
     html: invoiceEmailHtml({
       name: customer.name,
@@ -233,7 +262,7 @@ export async function sendInvoiceAction(invoiceId: string): Promise<ActionState>
     attachments: [{ filename: `${invoice.invoiceNumber}.pdf`, content: pdfBuffer }],
   });
 
-  invoice.status = invoice.dueDate.getTime() < Date.now() ? "OVERDUE" : "DUE";
+  invoice.status = isPastDue(invoice.dueDate) ? "OVERDUE" : "DUE";
   invoice.sentAt = new Date();
   invoice.pdfGeneratedAt = new Date();
   await invoice.save();
@@ -243,12 +272,15 @@ export async function sendInvoiceAction(invoiceId: string): Promise<ActionState>
     targetCustomer: customer._id,
     targetAccount: invoice.customerAccount ?? null,
     action: "INVOICE_SENT",
-    meta: { invoiceNumber: invoice.invoiceNumber },
+    meta: { invoiceNumber: invoice.invoiceNumber, recipients: to },
   });
 
   revalidatePath("/admin/billing");
   revalidatePath(`/admin/billing/${invoiceId}`);
-  return { success: `Invoice sent to ${customer.email}.` };
+  return {
+    success:
+      to.length === 1 ? `Invoice sent to ${to[0]}.` : `Invoice sent to ${to.length} recipients (${to.join(", ")}).`,
+  };
 }
 
 export async function markPaidAction(
@@ -317,13 +349,19 @@ export async function updateInvoiceAction(
   const settings = await Settings.findOne({ key: "GLOBAL" });
   const taxRate = settings?.taxRate ?? invoice.taxRate ?? 0;
   const subtotal = parsed.data.amount;
-  const taxAmount = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-  const total = Math.round((subtotal + taxAmount) * 100) / 100;
+  const { taxAmount, total } = computeTax(subtotal, taxRate);
 
-  const description = invoice.lineItems[0]?.description ?? "Monthly Subscription";
-  invoice.set("lineItems", [
-    { description, quantity: 1, unit: "month", unitPrice: subtotal, amount: subtotal },
-  ]);
+  // Editing the due date or status must not touch the itemized charges. A new
+  // amount keeps them too and books the difference as an adjustment.
+  if (toCents(subtotal) !== toCents(invoice.subtotal)) {
+    const stored = invoice.toObject().lineItems.map((li) => ({ ...li, planId: li.planId?.toString() ?? null }));
+    invoice.set(
+      "lineItems",
+      stored.length > 0
+        ? applySubtotalOverride(stored, subtotal)
+        : [{ description: "Monthly Subscription", quantity: 1, unit: "month", unitPrice: subtotal, amount: subtotal }]
+    );
+  }
   invoice.subtotal = subtotal;
   invoice.taxRate = taxRate;
   invoice.taxAmount = taxAmount;
@@ -465,8 +503,10 @@ export async function bulkSendRemindersAction(invoiceIds: string[]): Promise<Act
     if (!customer) continue;
 
     const portalUrl = `${process.env.CUSTOMER_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/portal/bills/${invoice._id.toString()}`;
+    const recipients = await getAccountNotificationEmails(customer._id, invoice.customerAccount);
+    const to = recipients.length > 0 ? recipients : [customer.email];
     await sendMail({
-      to: customer.email,
+      to,
       subject: `Payment reminder: Invoice ${invoice.invoiceNumber}`,
       html: invoiceReminderEmailHtml({
         name: customer.name,

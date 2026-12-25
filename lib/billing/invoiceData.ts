@@ -7,6 +7,8 @@ import { User } from "@/models/User";
 import { CustomerAccount } from "@/models/CustomerAccount";
 import { Settings } from "@/models/Settings";
 import { UsageRecord } from "@/models/UsageRecord";
+import { summarizeInvoiceVessels } from "@/lib/billing/vesselLines";
+import { aggregateByPeriod, sumUsage, toGB } from "@/lib/usage/aggregate";
 import { formatDate } from "@/lib/utils/format";
 import type { InvoicePdfData } from "@/lib/pdf/InvoiceDocument";
 
@@ -14,8 +16,6 @@ import type { InvoicePdfData } from "@/lib/pdf/InvoiceDocument";
 // account + company details in Admin -> Settings. Nothing is hardcoded: if a
 // company detail (e.g. ABN) hasn't been entered in Settings it is simply
 // omitted, and missingCompanyDetails lets the admin UI flag it.
-
-const GB = 1_000_000_000;
 
 let logoCache: Buffer | null | undefined;
 async function loadLogo(): Promise<Buffer | null> {
@@ -67,8 +67,8 @@ export async function buildInvoicePdfData(invoiceId: string): Promise<InvoicePdf
   if (!customer) return null;
 
   const accountScope = invoice.customerAccount ? { customerAccount: invoice.customerAccount } : { customer: invoice.customer };
-  const [usage, lastInvoices] = await Promise.all([
-    UsageRecord.findOne({ ...accountScope, periodMonth: invoice.periodMonth }).lean(),
+  const [usageRows, lastInvoices] = await Promise.all([
+    UsageRecord.find({ ...accountScope, periodMonth: invoice.periodMonth }).lean(),
     Invoice.find({
       ...accountScope,
       _id: { $ne: invoice._id },
@@ -78,6 +78,16 @@ export async function buildInvoicePdfData(invoiceId: string): Promise<InvoicePdf
       .limit(3)
       .lean(),
   ]);
+
+  // A vessel bill reports the usage it was priced on, not today's records and
+  // not the usage of the account's other vessels.
+  const vessels = summarizeInvoiceVessels(invoice.lineItems);
+  const vesselRows = usageRows.filter((u) => vessels.some((v) => v.vesselId === u.vesselId));
+  const usage = vessels.length > 0 ? sumUsage(vesselRows) : aggregateByPeriod(usageRows).get(invoice.periodMonth);
+  const dataGB =
+    vessels.length > 0
+      ? Math.round(vessels.reduce((sum, v) => sum + (v.usageGB ?? 0), 0) * 100) / 100
+      : toGB(usage?.volumeDataBytes);
 
   const isPaid = invoice.status === "PAID";
   return {
@@ -114,6 +124,7 @@ export async function buildInvoicePdfData(invoiceId: string): Promise<InvoicePdf
       unitPrice: li.unitPrice ?? 0,
       amount: li.amount ?? 0,
     })),
+    vessels,
     subtotal: invoice.subtotal,
     taxLabel: invoice.taxLabel ?? "GST",
     taxRate: invoice.taxRate,
@@ -124,9 +135,9 @@ export async function buildInvoicePdfData(invoiceId: string): Promise<InvoicePdf
     currency: invoice.currency ?? "USD",
     usageSummary: usage
       ? {
-          dataGB: Math.round(((usage.volumeDataBytes ?? 0) / GB) * 100) / 100,
-          voiceMin: usage.volumeMin ?? 0,
-          sms: usage.volumeMsg ?? 0,
+          dataGB,
+          voiceMin: usage.volumeMin,
+          sms: usage.volumeMsg,
         }
       : null,
     paymentMethod: invoice.paymentMethod || undefined,

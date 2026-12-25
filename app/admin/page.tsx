@@ -15,13 +15,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { RevenueChart } from "@/components/admin/RevenueChart";
 import { OutstandingBillRowActions } from "@/components/admin/OutstandingBillRowActions";
 import { formatCurrency, formatDate, formatDateTime, formatPeriodMonth } from "@/lib/utils/format";
-
-
-
-function currentPeriodMonth(): string {
-  const d = new Date();
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
+import { currentPeriodMonth } from "@/lib/usage/period";
 
 function pctChange(current: number, previous: number): { value: string; positive: boolean } | undefined {
   if (previous === 0) return undefined;

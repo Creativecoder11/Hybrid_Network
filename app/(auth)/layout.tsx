@@ -1,3 +1,4 @@
+import { toDateKey } from "@/lib/utils/timezone";
 import Image from "next/image";
 import type { ReactNode } from "react";
 import { ShieldCheck, Globe } from "lucide-react";
@@ -19,10 +20,12 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
       >
         <div className="relative z-10 flex items-center justify-between">
           <Image
-            src="/Hybrid - Logo.svg"
-            alt="Hybrid Networks Logo"
-            width={200}
-            height={69}
+            src={isCustomer ? "/athena-logo.png" : "/Hybrid - Logo.svg"}
+            alt={isCustomer ? "Athena - Hybrid Networks" : "Hybrid Networks Logo"}
+            width={isCustomer ? 240 : 200}
+            height={isCustomer ? 240 : 69}
+            className={isCustomer ? "h-48 w-auto object-contain" : ""}
+            priority
           />
           {isAdmin && (
             <div className="flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-blue-500/10 px-3 py-1 text-xs font-semibold text-blue-400 backdrop-blur-md">
@@ -67,7 +70,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
             </>
           )}
           <p className="mt-16 relative z-10 text-xs text-text-muted">
-            &copy; {new Date().getFullYear()} Hybrid Networks. {isAdmin ? "Internal Operations Portal." : "All rights reserved."}
+            &copy; {toDateKey().slice(0, 4)} Hybrid Networks. {isAdmin ? "Internal Operations Portal." : "All rights reserved."}
           </p>
         </div>
       </div>
@@ -76,10 +79,11 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
         <div className="w-full max-w-sm">
           <div className="mb-8 flex items-center justify-between lg:hidden">
             <Image
-              src="/Hybrid - Logo.svg"
-              alt="Hybrid Networks Logo"
-              width={104}
-              height={36}
+              src={isCustomer ? "/athena-logo.png" : "/Hybrid - Logo.svg"}
+              alt={isCustomer ? "Athena - Hybrid Networks" : "Hybrid Networks Logo"}
+              width={isCustomer ? 128 : 104}
+              height={isCustomer ? 128 : 36}
+              className={isCustomer ? "h-24 w-auto object-contain" : ""}
             />
             {isAdmin && (
               <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2.5 py-0.5 text-[11px] font-medium text-blue-400">

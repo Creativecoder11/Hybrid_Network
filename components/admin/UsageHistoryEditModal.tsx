@@ -1,11 +1,12 @@
 "use client";
 
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
+import { currentPeriodMonth, periodInputValue } from "@/lib/usage/period";
 import { updateManualUsageAction, type ActionState } from "@/lib/actions/customers";
 import { formatPeriodMonth } from "@/lib/utils/format";
 import type { CustomerAccountRow, UsageHistoryRow } from "@/lib/types/admin";
@@ -19,7 +20,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-/** Edit a month's usage for one Customer Account, or (usage = null) add a month. */
+/** Edit a month's usage for one vessel, or (usage = null) add a month. */
 export function UsageHistoryEditModal({
   customerId,
   accounts,
@@ -31,12 +32,15 @@ export function UsageHistoryEditModal({
   usage: UsageHistoryRow | null;
   onClose: () => void;
 }) {
-  const d = new Date();
-  const thisMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  const usageLabel = usage ? usage.vesselName || usage.vesselId || usage.accountNumber : "";
+  const thisMonth = periodInputValue(currentPeriodMonth());
   const [state, formAction, isPending] = useActionState<ActionState, FormData>(
     updateManualUsageAction,
     undefined
   );
+
+  const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
+  const vessels = accounts.find((a) => a.id === accountId)?.vessels ?? [];
 
   useEffect(() => {
     if (state?.success) onClose();
@@ -46,7 +50,7 @@ export function UsageHistoryEditModal({
     <Modal
       open
       onClose={onClose}
-      title={usage ? `Edit usage — ${formatPeriodMonth(usage.periodMonth)}${usage.accountNumber ? ` · ${usage.accountNumber}` : ""}` : "Add manual usage"}
+      title={usage ? `Edit usage — ${formatPeriodMonth(usage.periodMonth)}${usageLabel ? ` · ${usageLabel}` : ""}` : "Add manual usage"}
       description="Manual overrides are logged with a before/after snapshot in the activity log."
       footer={
         <>
@@ -72,17 +76,30 @@ export function UsageHistoryEditModal({
         <input type="hidden" name="customerId" value={customerId} />
         <input type="hidden" name="periodMonth" defaultValue={usage?.periodMonth ?? thisMonth.replace("-", "")} />
         {usage?.accountId ? (
-          <input type="hidden" name="customerAccountId" value={usage.accountId} />
+          <>
+            <input type="hidden" name="customerAccountId" value={usage.accountId} />
+            <input type="hidden" name="vesselId" value={usage.vesselId} />
+          </>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Customer Account">
-              <Select name="customerAccountId" defaultValue={accounts[0]?.id ?? ""} required>
+              <Select name="customerAccountId" value={accountId} onChange={(e) => setAccountId(e.target.value)} required>
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.accountNumber}
                     {a.name ? ` · ${a.name}` : ""}
                   </option>
                 ))}
+              </Select>
+            </Field>
+            <Field label="Vessel">
+              <Select key={accountId} name="vesselId" defaultValue={vessels[0]?.vesselId ?? ""}>
+                {vessels.map((v) => (
+                  <option key={v.vesselId} value={v.vesselId}>
+                    {v.vesselName || v.vesselId}
+                  </option>
+                ))}
+                <option value="">Whole account (not billed per vessel)</option>
               </Select>
             </Field>
             {!usage && (

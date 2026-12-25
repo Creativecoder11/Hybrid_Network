@@ -2,6 +2,7 @@ import "dotenv/config";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { connectDB } from "@/lib/db/connect";
+import { currentPeriodMonth, shiftPeriodMonth } from "@/lib/usage/period";
 import {
   User,
   ServicePlan,
@@ -67,9 +68,7 @@ async function generateTicketNumber(): Promise<string> {
 }
 
 function monthsAgo(n: number) {
-  const d = new Date();
-  d.setMonth(d.getMonth() - n);
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return shiftPeriodMonth(currentPeriodMonth(), -n);
 }
 
 function randomBetween(min: number, max: number) {
@@ -107,7 +106,7 @@ async function main() {
     taxRate: 6,
     invoicePrefix: "HINV",
     invoiceNextNumber: 1001,
-    timezone: "Asia/Dhaka",
+    timezone: "Australia/Sydney",
   });
   console.log("Settings seeded.");
 
@@ -320,6 +319,9 @@ async function main() {
     plan: typeof maritimePlan;
     status: string;
     subscriptionId: string;
+    vesselId: string;
+    vesselName: string;
+    usageGBByPeriod: Record<string, number>;
   }[] = [];
 
   for (const seed of customerSeeds) {
@@ -368,11 +370,17 @@ async function main() {
 
     const customer = await User.create(userDoc);
 
+    // Demo vessel id: plans, usage and bills hang off a vessel. It doesn't exist
+    // in SLASH, so usage comes from the records seeded below.
+    const vesselId = `DEMO-VESSEL-${seed.customerCode}`;
+    const vesselName = `${seed.company || seed.name} Vessel`;
+
     // The customer code is the Customer Account number used for CDR allocation.
     const account = await CustomerAccount.create({
       customer: customer._id,
       accountNumber: seed.customerCode,
       status: "ACTIVE",
+      starlinkVesselIds: [vesselId],
       iccids: [seed.iccid].filter(Boolean),
       cardName: seed.cardName,
       createdBy: superAdmin._id,
@@ -381,6 +389,8 @@ async function main() {
     const subscription = await Subscription.create({
       customer: customer._id,
       customerAccount: account._id,
+      vesselId,
+      vesselName,
       plan: seed.plan._id,
       startDate: new Date(Date.now() - 1000 * 60 * 60 * 24 * 200),
       status: seed.subStatus,
@@ -388,6 +398,7 @@ async function main() {
       terminalIds: [seed.iccid].filter(Boolean),
     });
 
+    const usageGBByPeriod: Record<string, number> = {};
     createdCustomers.push({
       accountId: account._id.toString(),
       accountNumber: account.accountNumber,
@@ -396,6 +407,9 @@ async function main() {
       plan: seed.plan,
       status: seed.status,
       subscriptionId: subscription._id.toString(),
+      vesselId,
+      vesselName,
+      usageGBByPeriod,
     });
 
     // ---------- Usage records: last 6 months ----------
@@ -403,10 +417,12 @@ async function main() {
       const allowanceGB = seed.plan.dataAllowanceGB ?? 300;
       const usedGB = randomBetween(Math.floor(allowanceGB * 0.4), Math.floor(allowanceGB * 1.15));
       const volumeDataBytes = usedGB * GB;
+      usageGBByPeriod[monthsAgo(m)] = usedGB;
 
       await UsageRecord.create({
         customer: customer._id,
         customerAccount: account._id,
+        vesselId,
         subscription: subscription._id,
         periodMonth: monthsAgo(m),
         volumeDataBytes,
@@ -482,7 +498,12 @@ async function main() {
         dueDate,
         lineItems: [
           {
-            description: `${c.plan.name} — Monthly Subscription`,
+            description: `${c.vesselName} — ${c.plan.name} — Monthly Subscription`,
+            vesselId: c.vesselId,
+            vesselName: c.vesselName,
+            planId: c.plan._id,
+            planName: c.plan.name,
+            usageGB: c.usageGBByPeriod[periodMonth] ?? null,
             quantity: 1,
             unit: "month",
             unitPrice: subtotal,

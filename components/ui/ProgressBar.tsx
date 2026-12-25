@@ -44,11 +44,14 @@ export function LabeledProgress({
   displayValue?: string;
   tone?: "green" | "blue" | "amber" | "red";
 }) {
+  const valueToneClass =
+    tone === "red" ? "text-red" : tone === "amber" ? "text-amber" : "text-text-primary";
+
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between text-xs">
         <span className="text-text-secondary">{label}</span>
-        <span className="font-medium text-text-primary">{displayValue}</span>
+        <span className={cn("font-medium", valueToneClass)}>{displayValue}</span>
       </div>
       <ProgressBar value={value} max={max} tone={tone} />
     </div>

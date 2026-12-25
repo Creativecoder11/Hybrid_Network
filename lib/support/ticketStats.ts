@@ -1,11 +1,12 @@
 import "server-only";
 import { SupportTicket } from "@/models/SupportTicket";
+import { addDaysToKey, startOfDateKey, toDateKey } from "@/lib/utils/timezone";
 import type { TicketStats } from "@/lib/types/support";
 
 export async function getSupportTicketStats(): Promise<TicketStats> {
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const startOfYesterday = new Date(startOfToday.getTime() - 24 * 60 * 60 * 1000);
+  const today = toDateKey();
+  const startOfToday = startOfDateKey(today);
+  const startOfYesterday = startOfDateKey(addDaysToKey(today, -1));
 
   const [
     openCount,

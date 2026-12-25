@@ -12,6 +12,7 @@ import {
 } from "recharts";
 import { Select } from "@/components/ui/Select";
 import { formatCurrency, formatDate } from "@/lib/utils/format";
+import { daysInPeriod } from "@/lib/usage/period";
 import type { RevenuePoint } from "@/lib/types/dashboard";
 
 const RANGE_OPTIONS = [
@@ -29,10 +30,6 @@ function seededRandom(seed: number): number {
   return x - Math.floor(x);
 }
 
-function daysInMonth(year: number, month: number): number {
-  return new Date(year, month, 0).getDate();
-}
-
 type DailyPoint = { date: string; label: string; revenue: number; isMonthStart: boolean };
 
 /**
@@ -46,7 +43,7 @@ function expandToDailyPoints(months: RevenuePoint[]): DailyPoint[] {
   months.forEach(({ month: periodMonth, revenue }, monthIdx) => {
     const year = Number(periodMonth.slice(0, 4));
     const month = Number(periodMonth.slice(4, 6));
-    const dayCount = daysInMonth(year, month);
+    const dayCount = daysInPeriod(periodMonth);
     const dailyAvg = revenue / dayCount;
 
     for (let day = 1; day <= dayCount; day++) {
@@ -58,7 +55,7 @@ function expandToDailyPoints(months: RevenuePoint[]): DailyPoint[] {
       const value = Math.max(dailyAvg * 0.15, dailyAvg * (1 + wave));
       points.push({
         date: `${periodMonth}${String(day).padStart(2, "0")}`,
-        label: `${formatDate(new Date(year, month - 1, day))}`,
+        label: `${formatDate(new Date(Date.UTC(year, month - 1, day)))}`,
         revenue: Math.round(value),
         isMonthStart: day === 1,
       });

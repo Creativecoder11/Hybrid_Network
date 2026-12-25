@@ -1,9 +1,8 @@
 import "server-only";
 import type { Types } from "mongoose";
 import type { CustomerRow } from "@/lib/types/admin";
+import { toGB, type UsageTotals } from "@/lib/usage/aggregate";
 
-const GB = 1_000_000_000;
-const toGB = (bytes: number | null | undefined) => Math.round(((bytes ?? 0) / GB) * 100) / 100;
 
 type ProfileLean = {
   _id: Types.ObjectId;
@@ -30,26 +29,14 @@ type ProfileLean = {
   network?: Partial<CustomerRow["network"]> | null;
 };
 
-type UsageLean = {
-  volumeDataBytes?: number | null;
-  volumeMin?: number | null;
-  volumeMsg?: number | null;
-  volumeInBundleBytes?: number | null;
-  volumeOutBundleBytes?: number | null;
-  volumeTotalBytes?: number | null;
-  consumptionMoney?: number | null;
-  consumptionDataBytes?: number | null;
-  consumptionMin?: number | null;
-  consumptionMsg?: number | null;
-};
-
 /** Maps a Customer Profile document to the admin CustomerRow shape. */
 export function toCustomerRow(
   c: ProfileLean,
   extras: {
     accountNumbers: string[];
-    plan?: { planId: string; planName: string; staticIp: string } | null;
-    usage?: UsageLean | null;
+    planName?: string;
+    /** Summed over all of the customer's vessels. */
+    usage?: UsageTotals | null;
     starlinkVesselId?: string | null;
   }
 ): CustomerRow {
@@ -88,21 +75,19 @@ export function toCustomerRow(
       destinationCountry: c.network?.destinationCountry ?? "",
       destinationState: c.network?.destinationState ?? "",
     },
-    planId: extras.plan?.planId ?? "",
-    planName: extras.plan?.planName ?? "",
-    staticIp: extras.plan?.staticIp ?? "",
+    planName: extras.planName ?? "",
     usage: usage
       ? {
           volumeDataGB: toGB(usage.volumeDataBytes),
-          volumeMin: usage.volumeMin ?? 0,
-          volumeMsg: usage.volumeMsg ?? 0,
+          volumeMin: usage.volumeMin,
+          volumeMsg: usage.volumeMsg,
           volumeInBundleGB: toGB(usage.volumeInBundleBytes),
           volumeOutBundleGB: toGB(usage.volumeOutBundleBytes),
           volumeTotalGB: toGB(usage.volumeTotalBytes),
-          consumptionMoney: usage.consumptionMoney ?? 0,
+          consumptionMoney: usage.consumptionMoney,
           consumptionDataGB: toGB(usage.consumptionDataBytes),
-          consumptionMin: usage.consumptionMin ?? 0,
-          consumptionMsg: usage.consumptionMsg ?? 0,
+          consumptionMin: usage.consumptionMin,
+          consumptionMsg: usage.consumptionMsg,
         }
       : null,
   };

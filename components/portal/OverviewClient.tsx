@@ -18,17 +18,19 @@ import {
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { ProgressBar } from "@/components/ui/ProgressBar";
 import { UsageDonut } from "@/components/portal/UsageDonut";
 import { PayNowModal } from "@/components/portal/PayNowModal";
 import { TerminalStatusDot } from "@/components/portal/TerminalStatusDot";
 import { formatCurrency, formatDate, formatDateTime, formatPeriodMonth, daysUntil } from "@/lib/utils/format";
+import { getUsageTextClass, getUsageTone } from "@/lib/utils/usageTone";
 import type {
   PortalActivityRow,
   PortalInvoiceRow,
   PortalPaymentInfo,
-  PortalPlanInfo,
   PortalUsageInfo,
   PortalTerminalSummary,
+  PortalVesselPlan,
 } from "@/lib/types/portal";
 
 const STATUS_TONE: Record<PortalInvoiceRow["status"], "green" | "amber" | "red" | "neutral"> = {
@@ -42,7 +44,6 @@ const STATUS_TONE: Record<PortalInvoiceRow["status"], "green" | "amber" | "red" 
 
 type LiveUsage = {
   totalGB: number;
-  allowanceGB: number | null;
   cycleStart: string | null;
   cycleEnd: string | null;
   lastUpdatedAt: string | null;
@@ -52,6 +53,7 @@ function activityMeta(action: string, meta: Record<string, unknown>): { icon: ty
   const invoiceNumber = typeof meta.invoiceNumber === "string" ? meta.invoiceNumber : null;
   const ticketNumber = typeof meta.ticketNumber === "string" ? meta.ticketNumber : null;
   const paymentMethod = typeof meta.paymentMethod === "string" ? meta.paymentMethod : null;
+  const vesselName = typeof meta.vesselName === "string" ? meta.vesselName : "";
   const status = typeof meta.status === "string" ? meta.status : null;
 
   if (action === "INVOICE_PAID") {
@@ -90,7 +92,7 @@ function activityMeta(action: string, meta: Record<string, unknown>): { icon: ty
     };
   }
   if (action === "PLAN_CHANGED") {
-    return { icon: Wifi, tone: "bg-accent-blue/15 text-accent-blue", text: "Service plan changed" };
+    return { icon: Wifi, tone: "bg-accent-blue/15 text-accent-blue", text: vesselName ? `Service plan changed for ${vesselName}` : "Service plan changed" };
   }
   return {
     icon: Radio,
@@ -114,7 +116,8 @@ export function OverviewClient({
   customerName,
   accountNumber,
   payment,
-  plan,
+  vessels,
+  allowanceGB,
   usage,
   liveUsage,
   periodMonth,
@@ -125,7 +128,9 @@ export function OverviewClient({
   customerName: string;
   accountNumber: string;
   payment: PortalPaymentInfo | null;
-  plan: PortalPlanInfo | null;
+  vessels: PortalVesselPlan[];
+  /** Sum of the vessels' plan allowances; null when no total applies. */
+  allowanceGB: number | null;
   usage: PortalUsageInfo | null;
   liveUsage: LiveUsage | null;
   periodMonth: string;
@@ -148,15 +153,11 @@ export function OverviewClient({
   }
 
   const periodInputValue = periodMonth ? `${periodMonth.slice(0, 4)}-${periodMonth.slice(4, 6)}` : "";
-  const maxMbps = plan?.speedMbps ?? 0;
-  const avgMbps = terminalSummary?.avgThroughputMbps ?? null;
-  const speedPct = maxMbps > 0 && avgMbps !== null ? Math.min(100, (avgMbps / maxMbps) * 100) : 0;
   const terminals = terminalSummary?.terminals ?? [];
   const offlineCount = terminals.filter((t) => t.onlineStatus === "OFFLINE").length;
   const unknownCount = terminals.filter((t) => t.onlineStatus === "UNKNOWN").length;
 
   const usedGB = liveUsage ? liveUsage.totalGB : (usage?.volumeDataGB ?? 0);
-  const allowanceGB = liveUsage ? liveUsage.allowanceGB : (plan?.dataAllowanceGB ?? null);
   const dailyAverageGB = liveUsage
     ? Math.round((liveUsage.totalGB / daysElapsed(liveUsage.cycleStart)) * 10) / 10
     : (usage?.dailyAverageGB ?? 0);
@@ -205,87 +206,106 @@ export function OverviewClient({
           )}
         </div>
 
-        <Card className="flex flex-col p-5">
-          {plan ? (
-            <>
-              <div className="flex items-center gap-3">
-                <span className="flex size-10 items-center justify-center rounded-lg bg-accent-blue/15 text-accent-blue">
-                  <Wifi className="size-5" />
-                </span>
-                <div>
-                  <p className="text-sm font-semibold text-text-primary">{plan.planName}</p>
-                  <p className="text-xs text-text-muted">
-                    {plan.sharedRatio ? <span className="text-accent-green">{plan.sharedRatio} shared</span> : plan.provider}
-                  </p>
-                </div>
-              </div>
-              {maxMbps > 0 && (
-                <div className="mt-4">
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-raised">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-accent-green to-accent-blue"
-                      style={{ width: `${Math.max(4, speedPct)}%` }}
-                    />
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between text-xs text-text-muted">
-                    <span>{avgMbps === null ? "Live throughput not available" : `${avgMbps.toFixed(0)} Mbps live downlink`}</span>
-                    <span>{maxMbps} Mbps max</span>
-                  </div>
-                </div>
-              )}
-              <div className="mt-auto pt-4">
-                <div className="-mx-5 -mb-5 flex items-center justify-between rounded-b-2xl bg-[#303438] px-5 py-3 text-xs">
-                  <span className="text-text-muted">Static IP:</span>
-                  <span className="font-mono font-medium text-text-primary">{plan.staticIp || "--"}</span>
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="flex h-full flex-col justify-center">
-              <p className="text-sm text-text-muted">No Hybrid Networks plan is recorded on this account.</p>
-              <Link href="/portal/plans" className="mt-2 text-xs font-medium text-accent-blue hover:underline">
-                View Starlink service plan
+        <Card className="flex flex-col p-5 lg:col-span-2">
+          <div className="mb-3 flex items-center justify-between">
+            <p className="text-sm font-semibold text-text-primary">Vessels &amp; Plans</p>
+            <div className="flex items-center gap-3">
+              <Link href="/portal/devices" className="text-xs font-medium text-text-secondary hover:text-text-primary hover:underline">
+                Devices
+              </Link>
+              <Link href="/portal/plans" className="text-xs font-medium text-accent-blue hover:underline">
+                My Plans
               </Link>
             </div>
-          )}
-        </Card>
-
-        <Card className="p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="text-sm font-semibold text-text-primary">Connection Status</p>
-            <Link href="/portal/devices" className="text-xs font-medium text-accent-blue hover:underline">
-              Devices
-            </Link>
           </div>
-          {terminalSummary.totalCount === 0 ? (
-            <p className="py-4 text-xs text-text-muted">No terminals are linked to this account yet. Contact support to link a device.</p>
+          {vessels.length === 0 ? (
+            <p className="py-4 text-xs text-text-muted">No vessels are linked to this account yet. Contact support to get connected.</p>
           ) : (
             <>
-              <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
-                {terminalSummary.terminals.map((t) => (
-                  <Link
-                    key={t.id}
-                    href={`/portal/devices/${encodeURIComponent(t.id)}`}
-                    title={t.statusReason}
-                    className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 hover:bg-surface-raised transition-colors"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-medium text-text-primary">{t.name}</span>
-                        <TerminalStatusDot status={t.onlineStatus} />
+              <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                {vessels.map((v) => {
+                  const allowance = v.plan?.dataAllowanceGB ?? null;
+                  const pct =
+                    allowance !== null && allowance > 0 && v.usedGB !== null
+                      ? Math.min(100, Math.round((v.usedGB / allowance) * 100))
+                      : null;
+                  return (
+                    <Link
+                      key={v.vesselId || "account"}
+                      href="/portal/plans"
+                      className="block rounded-lg px-2.5 py-2 transition-colors hover:bg-surface-raised"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-medium text-text-primary">
+                              {v.vesselName || v.vesselId || `Account ${accountNumber}`}
+                            </span>
+                            {v.onlineStatus && <TerminalStatusDot status={v.onlineStatus} />}
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-text-secondary">
+                            {v.plan ? (
+                              <>
+                                {v.plan.planName}
+                                <span className="text-text-muted">
+                                  {" "}· {formatCurrency(v.plan.monthlyPrice, v.plan.currency)}/mo
+                                  {v.plan.speedMbps ? ` · ${v.plan.speedMbps} Mbps` : ""}
+                                </span>
+                              </>
+                            ) : (
+                              <span className="text-text-muted">No plan assigned</span>
+                            )}
+                          </p>
+                          {v.plan?.staticIp && (
+                            <p className="truncate font-mono text-[11px] text-text-muted">Static IP {v.plan.staticIp}</p>
+                          )}
+                        </div>
+                        <div className="shrink-0 text-right text-xs font-medium">
+                          <span className={getUsageTextClass(v.usedGB, allowance)}>
+                            {v.usedGB === null ? "No data" : `${v.usedGB.toFixed(1)} GB`}
+                          </span>
+                          {v.plan && (
+                            <span className="block font-normal text-text-muted">
+                              {allowance === null ? "unlimited" : `of ${allowance} GB${pct !== null ? ` (${pct}%)` : ""}`}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <span className="block truncate text-[11px] text-text-muted">
-                        {t.lastSeenAt ? `Last seen ${formatDateTime(t.lastSeenAt)}` : t.statusReason}
-                      </span>
-                    </span>
-                  </Link>
-                ))}
+                      {allowance !== null && v.usedGB !== null && (
+                        <ProgressBar
+                          className="mt-2"
+                          value={v.usedGB}
+                          max={Math.max(allowance, 0.01)}
+                          tone={getUsageTone(v.usedGB, allowance)}
+                        />
+                      )}
+                    </Link>
+                  );
+                })}
               </div>
-              <p className="mt-3 border-t border-line-soft pt-3 text-xs text-text-muted">
-                {terminalSummary.activeCount} of {terminalSummary.totalCount} online
-                {offlineCount > 0 ? ` · ${offlineCount} offline` : ""}
-                {unknownCount > 0 ? ` · ${unknownCount} status unavailable` : ""}
-              </p>
+              {(() => {
+                const activePlans = vessels.map((v) => v.plan).filter((p): p is NonNullable<typeof p> => Boolean(p));
+                const currencies = new Set(activePlans.map((p) => (p.currency || "USD").toUpperCase()));
+                const totalMonthly =
+                  activePlans.length > 0 && currencies.size === 1
+                    ? formatCurrency(
+                        activePlans.reduce((sum, p) => sum + p.monthlyPrice, 0),
+                        activePlans[0].currency
+                      )
+                    : null;
+                return (
+                  <p className="mt-auto border-t border-line-soft pt-3 text-xs text-text-muted">
+                    {vessels.length} vessel{vessels.length === 1 ? "" : "s"}
+                    {terminalSummary.totalCount > 0 ? ` · ${terminalSummary.activeCount} online` : ""}
+                    {offlineCount > 0 ? ` · ${offlineCount} offline` : ""}
+                    {unknownCount > 0 ? ` · ${unknownCount} status unavailable` : ""}
+                    {" · "}
+                    {activePlans.length} active plan{activePlans.length === 1 ? "" : "s"}
+                    {totalMonthly ? ` · ${totalMonthly}/mo` : ""}
+                    {allowanceGB !== null ? ` · ${allowanceGB} GB total` : ""}
+                  </p>
+                );
+              })()}
             </>
           )}
         </Card>
@@ -298,8 +318,8 @@ export function OverviewClient({
               <p className="text-base font-semibold text-text-primary">{liveUsage ? "Data Usage This Cycle" : "Usage This Month"}</p>
               <p className="text-xs text-text-muted">
                 {liveUsage
-                  ? `${cycleLabel(liveUsage.cycleStart, liveUsage.cycleEnd)} · live from Starlink${liveUsage.lastUpdatedAt ? `, updated ${formatDateTime(liveUsage.lastUpdatedAt)}` : ""}`
-                  : `${formatPeriodMonth(periodMonth)} · from rated CDR records`}
+                  ? `${cycleLabel(liveUsage.cycleStart, liveUsage.cycleEnd)} · all vessels, live from Starlink${liveUsage.lastUpdatedAt ? `, updated ${formatDateTime(liveUsage.lastUpdatedAt)}` : ""}`
+                  : `${formatPeriodMonth(periodMonth)} · all vessels on this account`}
               </p>
             </div>
             {!liveUsage && (
@@ -327,7 +347,9 @@ export function OverviewClient({
                     <Gauge className="size-4" />
                   </span>
                   <div>
-                    <p className="text-lg font-semibold text-text-primary">{usedGB.toFixed(1)} GB</p>
+                    <p className={`text-lg font-semibold ${getUsageTextClass(usedGB, allowanceGB)}`}>
+                      {usedGB.toFixed(1)} GB
+                    </p>
                     <p className="text-xs text-text-muted">Data Used</p>
                   </div>
                 </div>

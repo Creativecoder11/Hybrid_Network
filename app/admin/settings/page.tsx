@@ -36,7 +36,6 @@ export default async function SettingsPage() {
         taxLabel: settings.taxLabel,
         taxRate: settings.taxRate,
         invoicePrefix: settings.invoicePrefix,
-        timezone: settings.timezone,
       }}
       features={{
         deviceLocation: settings.featureDeviceLocation !== false,

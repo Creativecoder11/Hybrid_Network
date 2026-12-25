@@ -5,6 +5,7 @@ import { User } from "@/models/User";
 import { ActivityLog } from "@/models/ActivityLog";
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { getCurrentUser } from "@/lib/auth/dal";
+import { previewReadOnlyError } from "@/lib/auth/previewRules";
 import { changePasswordSchema } from "@/lib/validations/profile";
 import type { ActionState } from "@/lib/actions/customers";
 
@@ -18,6 +19,8 @@ export async function changePasswordAction(
 ): Promise<ActionState> {
   const user = await getCurrentUser();
   if (!user) return { error: "You're not authorized to perform this action." };
+  const readOnly = previewReadOnlyError(user);
+  if (readOnly) return readOnly;
 
   const parsed = changePasswordSchema.safeParse({
     currentPassword: str(formData, "currentPassword"),

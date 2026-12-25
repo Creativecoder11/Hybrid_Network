@@ -98,7 +98,10 @@ export type LinkQuality = "EXCELLENT" | "GOOD" | "FAIR" | "POOR";
 export type NetworkPerformance = {
   latencyMs: number | null;
   packetLossPct: number | null;
+  /** Vessel uptime over the last 30 days; loaded for the detail view only. */
   uptimePct: number | null;
+  /** How many of those 30 days the API had data for. */
+  uptimeDaysReported: number | null;
   /** Seconds since the terminal last booted (SLASH uptimeSeconds). */
   uptimeSeconds: number | null;
   obstructionPct: number | null;
@@ -110,7 +113,7 @@ export type NetworkPerformance = {
   uplinkThroughputMbps: number | null;
   /** When the throughput/latency readings above were sampled. */
   measuredAt: string | null;
-  /** Not reported by SLASH — null for live devices rather than a guess. */
+  /** No usable SLASH source — null for live devices rather than a guess. */
   linkQuality: LinkQuality | null;
 };
 

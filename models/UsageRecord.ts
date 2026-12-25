@@ -1,6 +1,6 @@
 import mongoose, { Schema, type InferSchemaType, type Model } from "mongoose";
 
-export const USAGE_SOURCES = ["CDR", "MANUAL", "CDR+MANUAL"] as const;
+export const USAGE_SOURCES = ["CDR", "MANUAL", "CDR+MANUAL", "SLASH"] as const;
 export type UsageSource = (typeof USAGE_SOURCES)[number];
 
 const UsageRecordSchema = new Schema(
@@ -9,6 +9,11 @@ const UsageRecordSchema = new Schema(
     // Usage is kept per Customer Account. null only on rows created before
     // accounts existed and not yet migrated (see lib/migrations/).
     customerAccount: { type: Schema.Types.ObjectId, ref: "CustomerAccount", default: null },
+    // SLASH vessel id. "" = account-level usage that can't be tied to one
+    // vessel (CDR rows carry no vessel id, so an account with several vessels
+    // keeps its CDR usage here). See lib/usage/aggregate.ts for how the two
+    // are combined.
+    vesselId: { type: String, default: "", index: true },
     subscription: { type: Schema.Types.ObjectId, ref: "Subscription", default: null },
     periodMonth: { type: String, required: true }, // "YYYYMM"
 
@@ -18,6 +23,14 @@ const UsageRecordSchema = new Schema(
     volumeInBundleBytes: { type: Number, default: 0 },
     volumeOutBundleBytes: { type: Number, default: 0 },
     volumeTotalBytes: { type: Number, default: 0 },
+
+    // Billable data (priority + standard) for the month as last read from
+    // SLASH. Kept apart from volumeDataBytes so CDR uploads and live syncs
+    // never overwrite each other.
+    slashDataBytes: { type: Number, default: null },
+    slashSyncedAt: { type: Date, default: null },
+    // True once an admin has typed a data figure, including an explicit 0.
+    dataOverridden: { type: Boolean, default: false },
 
     consumptionMoney: { type: Number, default: 0 },
     consumptionDataBytes: { type: Number, default: 0 },
@@ -36,13 +49,12 @@ const UsageRecordSchema = new Schema(
   { timestamps: true }
 );
 
-// One row per account per month. Replaces the original
-// { customer, periodMonth } unique index, which the 002 migration drops —
-// otherwise two accounts of the same profile could not both have usage for
-// the same month.
+// One row per vessel per month (plus at most one account-level row). The
+// earlier { customer, customerAccount, periodMonth } unique index is dropped by
+// the 003 migration — it would allow only one vessel per account.
 UsageRecordSchema.index(
-  { customer: 1, customerAccount: 1, periodMonth: 1 },
-  { unique: true, name: "customer_account_period_unique" }
+  { customer: 1, customerAccount: 1, vesselId: 1, periodMonth: 1 },
+  { unique: true, name: "customer_account_vessel_period_unique" }
 );
 UsageRecordSchema.index({ customerAccount: 1, periodMonth: 1 });
 

@@ -12,6 +12,7 @@ import { FreshnessIndicator } from "@/components/ui/FreshnessIndicator";
 import { TerminalStatusDot } from "@/components/portal/TerminalStatusDot";
 import { usePolling } from "@/lib/hooks/usePolling";
 import { formatDateTime, formatGB } from "@/lib/utils/format";
+import { getUsageTextClass } from "@/lib/utils/usageTone";
 import { fmtMbps, fmtMs, fmtPct, fmtText, fmtUptime, NOT_AVAILABLE } from "@/lib/utils/telemetry";
 import type { EnrichedAlert } from "@/lib/terminals/alerts";
 import type { TerminalRecord, TerminalStatus } from "@/lib/terminals/types";
@@ -43,11 +44,13 @@ function MetricTile({ label, value, hint }: { label: string; value: string; hint
   );
 }
 
-function InfoRow({ label, value }: { label: string; value?: string | number | null }) {
+function InfoRow({ label, value, valueClassName }: { label: string; value?: string | number | null; valueClassName?: string }) {
   return (
     <div className="flex items-center justify-between gap-4 border-b border-line-soft py-2.5 last:border-0">
       <span className="text-xs text-text-muted">{label}</span>
-      <span className="text-right text-sm font-medium text-text-primary">{value === null || value === undefined || value === "" ? "--" : value}</span>
+      <span className={`text-right text-sm font-medium ${valueClassName ?? "text-text-primary"}`}>
+        {value === null || value === undefined || value === "" ? "--" : value}
+      </span>
     </div>
   );
 }
@@ -193,11 +196,14 @@ export function DeviceDetailClient({
                   <CardContent className="pt-5">
                     <p className="mb-2 text-xs font-bold uppercase tracking-wider text-accent-green">Service Plan</p>
                     <InfoRow label="Plan" value={terminal.planBilling.assignedPlan} />
+                    {Boolean(terminal.planBilling.planAllowanceGB) && (
+                      <InfoRow label="Allowance" value={`${terminal.planBilling.planAllowanceGB} GB`} />
+                    )}
                     <InfoRow
-                      label="Allowance"
-                      value={terminal.planBilling.planAllowanceGB !== null ? `${terminal.planBilling.planAllowanceGB} GB` : NOT_AVAILABLE}
+                      label="Used this cycle"
+                      value={`${terminal.planBilling.monthlyUsageGB} GB`}
+                      valueClassName={getUsageTextClass(terminal.planBilling.monthlyUsageGB, terminal.planBilling.planAllowanceGB)}
                     />
-                    <InfoRow label="Used this cycle" value={`${terminal.planBilling.monthlyUsageGB} GB`} />
                     {terminal.planBilling.serviceRestrictions.map((r) => (
                       <InfoRow key={r} label="Restriction" value={r} />
                     ))}

@@ -41,6 +41,7 @@ function sample(overrides: Partial<InvoicePdfData> = {}): InvoicePdfData {
       { description: "Starlink Maritime 50GB — Monthly Subscription", quantity: 1, unit: "month", unitPrice: 250, amount: 250 },
       { description: "Voice call — CDR 123", quantity: 1, unit: "", unitPrice: 1.5, amount: 1.5 },
     ],
+    vessels: [],
     subtotal: 251.5,
     taxLabel: "GST",
     taxRate: 10,
@@ -60,6 +61,20 @@ test("tax invoice renders to a PDF with logo", async () => {
   const buf = await renderToBuffer(<InvoiceDocument data={sample()} />);
   assert.equal(buf.subarray(0, 5).toString(), "%PDF-");
   assert.ok(buf.length > 5000, `PDF unexpectedly small (${buf.length} bytes)`);
+});
+
+test("invoice covering several vessels renders its per-vessel breakdown", async () => {
+  const vessels = Array.from({ length: 30 }, (_, i) => ({
+    vesselId: `019ff593-6557-785c-ac33-36d11b7f${String(i).padStart(4, "0")}`,
+    vesselName: `MV Example ${i + 1}`,
+    planName: i % 2 ? "Maritime 50GB" : "Maritime Unlimited",
+    usageGB: i === 0 ? null : 12.5 * i,
+    amount: 250 + i,
+  }));
+  const one = await renderToBuffer(<InvoiceDocument data={sample({ vessels: vessels.slice(0, 2) })} />);
+  const many = await renderToBuffer(<InvoiceDocument data={sample({ vessels })} />);
+  assert.equal(one.subarray(0, 5).toString(), "%PDF-");
+  assert.ok(many.length > one.length, "a long vessel list flows onto further pages");
 });
 
 test("paid invoice with full company details and no logo still renders", async () => {

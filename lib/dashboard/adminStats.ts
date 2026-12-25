@@ -5,28 +5,18 @@ import { Invoice } from "@/models/Invoice";
 import { Subscription } from "@/models/Subscription";
 import { UsageRecord } from "@/models/UsageRecord";
 import { CdrBatch } from "@/models/CdrBatch";
+import { invoiceVesselHeadline, planLabel } from "@/lib/billing/vesselLines";
+import { currentPeriodMonth, daysLeftInMonth, periodStart, shiftPeriodMonth } from "@/lib/usage/period";
+import { aggregateByPeriod, toGB } from "@/lib/usage/aggregate";
 import type { AdminDashboardStats, OutstandingBillRow, RevenuePoint, TopCustomerRow } from "@/lib/types/dashboard";
-
-const GB = 1_000_000_000;
-
-function monthKey(d: Date): string {
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function monthsAgoDate(n: number): Date {
-  const d = new Date();
-  d.setDate(1);
-  d.setMonth(d.getMonth() - n);
-  return d;
-}
 
 export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   await connectDB();
 
   const now = new Date();
-  const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const prevMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const currentPeriod = monthKey(now);
+  const currentPeriod = currentPeriodMonth(now);
+  const currentMonthStart = periodStart(currentPeriod);
+  const prevMonthStart = periodStart(shiftPeriodMonth(currentPeriod, -1));
 
   const [
     totalCustomers,
@@ -62,7 +52,7 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
       .limit(8)
       .populate("customer")
       .lean(),
-    Invoice.find({ status: "PAID", paidDate: { $gte: monthsAgoDate(11) } }).lean(),
+    Invoice.find({ status: "PAID", paidDate: { $gte: periodStart(shiftPeriodMonth(currentPeriod, -11)) } }).lean(),
     Invoice.find({ periodMonth: currentPeriod, status: { $ne: "CANCELLED" } }).populate("customer").lean(),
     Invoice.find({ status: "PAID", paidDate: { $gte: currentMonthStart } })
       .populate({ path: "subscription", populate: { path: "plan" } })
@@ -73,10 +63,10 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   // (fetched as 12 so the dashboard's period selector can slice to 3/6/12 client-side)
   const revenueByMonth = new Map<string, number>();
   for (let i = 11; i >= 0; i--) {
-    revenueByMonth.set(monthKey(monthsAgoDate(i)), 0);
+    revenueByMonth.set(shiftPeriodMonth(currentPeriod, -i), 0);
   }
   for (const inv of paidInvoicesLast12mo) {
-    const key = monthKey(inv.paidDate as Date);
+    const key = currentPeriodMonth(inv.paidDate as Date);
     if (revenueByMonth.has(key)) {
       revenueByMonth.set(key, (revenueByMonth.get(key) ?? 0) + inv.total);
     }
@@ -102,12 +92,13 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
       periodMonth: { $in: outstandingInvoices.map((i) => i.periodMonth) },
     }).lean(),
   ]);
-  const planByCustomer = new Map(
-    activeSubs.map((s) => [s.customer.toString(), (s.plan as unknown as { name: string })?.name ?? ""])
-  );
-  const usageByCustomerPeriod = new Map(
-    usageRecords.map((u) => [`${u.customer.toString()}|${u.periodMonth}`, u.volumeDataBytes ?? 0])
-  );
+  const planNamesByCustomer = new Map<string, string[]>();
+  for (const s of activeSubs) {
+    const name = (s.plan as unknown as { name: string } | null)?.name;
+    const key = s.customer.toString();
+    if (name) planNamesByCustomer.set(key, [...(planNamesByCustomer.get(key) ?? []), name]);
+  }
+  const customerPlanLabel = (customerId: string) => planLabel(planNamesByCustomer.get(customerId) ?? []);
 
   // ----- Top customers this period (by billed amount) -----
   const totalsByCustomer = new Map<string, { name: string; code: string; total: number }>();
@@ -124,7 +115,7 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
       id,
       name: v.name,
       customerCode: v.code,
-      planName: planByCustomer.get(id) ?? "",
+      planName: customerPlanLabel(id),
       total: v.total,
       currency: "USD",
     }))
@@ -141,17 +132,22 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
       cardName?: string;
     } | null;
     const customerId = customer?._id?.toString() ?? "";
+    // What was billed; older and CDR bills fall back to the account's records.
+    const billed = invoiceVesselHeadline(inv.lineItems);
+    const accountUsage = usageRecords.filter(
+      (u) => u.customer.toString() === customerId && u.customerAccount?.toString() === inv.customerAccount?.toString()
+    );
     return {
       id: inv._id.toString(),
       invoiceNumber: inv.invoiceNumber,
       customerId,
       customerName: customer?.name ?? "Unknown",
       customerCode: customer?.customerCode ?? "",
-      planName: planByCustomer.get(customerId) ?? "--",
+      planName: (billed?.planName ?? customerPlanLabel(customerId)) || "--",
       vendor: customer?.vendor ?? "--",
       cardName: customer?.cardName ?? "--",
       periodMonth: inv.periodMonth,
-      usageGB: Math.round(((usageByCustomerPeriod.get(`${customerId}|${inv.periodMonth}`) ?? 0) / GB) * 100) / 100,
+      usageGB: billed?.usageGB ?? toGB(aggregateByPeriod(accountUsage).get(inv.periodMonth)?.volumeDataBytes),
       total: inv.total,
       currency: inv.currency ?? "USD",
       status: inv.status as "DUE" | "OVERDUE",
@@ -161,6 +157,14 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
   // ----- Revenue by plan (this month's collections) -----
   const planTotals = new Map<string, number>();
   for (const inv of planRevenueAgg) {
+    // A consolidated bill spans several plans: split its total by line item.
+    if (inv.subtotal > 0 && inv.lineItems.some((li) => li.planName)) {
+      for (const li of inv.lineItems) {
+        const name = li.planName || "Other";
+        planTotals.set(name, (planTotals.get(name) ?? 0) + (li.amount * inv.total) / inv.subtotal);
+      }
+      continue;
+    }
     const plan = (inv.subscription as unknown as { plan: { name: string } | null })?.plan;
     const name = plan?.name ?? "No Plan";
     planTotals.set(name, (planTotals.get(name) ?? 0) + inv.total);
@@ -185,11 +189,7 @@ export async function getAdminDashboardStats(): Promise<AdminDashboardStats> {
     .sort((a, b) => b.total - a.total);
 
   // ----- Billing cycle: days remaining in the current calendar month -----
-  const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  const billingCycleDaysLeft = Math.max(
-    0,
-    Math.ceil((endOfMonth.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-  );
+  const billingCycleDaysLeft = daysLeftInMonth(now);
 
   return {
     monthlyRevenue: monthlyRevenueAgg[0]?.total ?? 0,

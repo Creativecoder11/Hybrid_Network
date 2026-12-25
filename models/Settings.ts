@@ -20,7 +20,7 @@ const SettingsSchema = new Schema(
     taxRate: { type: Number, default: 6 },
     invoicePrefix: { type: String, default: "HINV" },
     invoiceNextNumber: { type: Number, default: 1001 },
-    timezone: { type: String, default: "Asia/Dhaka" },
+    timezone: { type: String, default: "Australia/Sydney" },
 
     // Super Admin feature controls, enforced server-side for every customer
     // (lib/portal/features.ts). Customers cannot change these.

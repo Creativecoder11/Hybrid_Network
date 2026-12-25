@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getPortalContextForRequest } from "@/lib/accounts/access";
 import { applyLocationPolicy } from "@/lib/portal/features";
+import { withCustomerPlans } from "@/lib/portal/terminalPlans";
 import { listTerminals } from "@/lib/terminals/service";
 import { listTerminalAlerts } from "@/lib/terminals/alerts";
 import { buildExportResponse, type ExportFormat } from "@/lib/reports/export";
@@ -33,7 +34,8 @@ export async function GET(request: NextRequest) {
   if (type === "alerts") {
     rows = alertRows(await listTerminalAlerts({ accountIds }));
   } else {
-    const terminals = (await listTerminals({ accountIds })).map((t) => applyLocationPolicy(t, ctx.features));
+    const raw = await listTerminals({ accountIds });
+    const terminals = (ctx.account ? await withCustomerPlans(ctx.account.id, raw) : raw).map((t) => applyLocationPolicy(t, ctx.features));
     rows = type === "status" ? statusRows(terminals) : type === "gps" ? gpsRows(terminals) : type === "usage" ? usageRows(terminals) : inventoryRows(terminals);
   }
 

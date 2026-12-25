@@ -374,6 +374,7 @@ used. Every field below comes from the spec, not from guesses.
 | Ping drop rate | `telemetry` → `pingDropRateAvg` (unit not stated in the spec; treated as Starlink's 0–1 fraction and shown as %) |
 | Obstruction | `telemetry` → `obstructionPercentTime` |
 | Uptime since boot | `telemetry` → `uptimeSeconds` |
+| Vessel uptime, 30 days (admin detail) | `GET /vessels/{id}/connectivity/history` (`granularity=day`) → mean of `avgUptimePercent`. Days without data are omitted by the API, so the number of days is shown too. |
 | Firmware version | `telemetry` → `runningSoftwareVersion` |
 | Location | `GET /vessels/{id}/location/current` (bulk: `GET /vessels/location/current`) → `latitude`, `longitude`, `timestamp`; fallback: telemetry `latitude`/`longitude`. (0,0) = no fix. |
 | Location history | `GET /vessels/{id}/location/history` (`startDate`/`endDate` RFC3339, max 2 months) |

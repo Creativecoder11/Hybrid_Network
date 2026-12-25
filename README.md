@@ -95,8 +95,8 @@ npm test           # unit tests (allocation, CDR parsing, device status, validat
 - **Customer Profile** — a `User` with role `CUSTOMER` and no `customerProfile`
   link. Holds company details and is the primary portal login.
 - **Customer Account** (`models/CustomerAccount.ts`) — a profile owns one or
-  more. The account number **is** the Customer Code on CDR files. Devices
-  (Starlink vessel IDs), plans, usage, bills and CDR records are per account.
+  more. The account number **is** the Customer Code on CDR files. Vessels
+  (Starlink vessel IDs), bills and CDR records belong to an account.
 - **Portal users** — additional logins for the same company
   (`customerProfile` set), each with access to all or selected accounts.
   Invitations email a temporary password (valid 7 days); the first sign-in
@@ -104,6 +104,28 @@ npm test           # unit tests (allocation, CDR parsing, device status, validat
 - The customer portal shows one account at a time (account selector in the
   header when the user has several). Every customer page, action and export is
   scoped server-side through `lib/accounts/access.ts`.
+
+## Vessels: plans, usage and billing
+
+- **Plans** are assigned per vessel (Admin → Customer → Vessels & Plans).
+  `Subscription` holds one ACTIVE row per `vesselId`; a plan change ends it and
+  starts a new one (`lib/accounts/vesselPlans.ts`).
+- **Usage** is one `UsageRecord` per vessel per month. SLASH snapshots go to
+  `slashDataBytes` (priority + standard, without non-billable data), CDR and
+  manual figures to `volume*`. Precedence for data: manual, CDR, SLASH. CDR rows
+  carry no vessel id, so on an account with several vessels they stay on an
+  account-level row (`vesselId: ""`). Account and customer totals are the sum of
+  the vessels, or the account-level figure if that is larger; the two measure
+  the same traffic and are never added together (`lib/usage/aggregate.ts`).
+- **Bills** charge each vessel its plan fee plus data / voice overage, for one
+  vessel or for the whole account on one itemized invoice
+  (`lib/billing/vesselBilling.ts`, `lib/billing/calc.ts`). An amount typed by an
+  admin applies only when "Bill a different amount" is ticked.
+- There is no scheduler. Usage is refreshed from SLASH by the Create Bill
+  preview, by "Update usage from Starlink", and in the background when an admin
+  or customer opens the relevant pages.
+- Migration `003-vessel-plans` moves an account's plan to its **first** vessel
+  and logs the vessels that still need one.
 
 ## CDR allocation
 
@@ -150,6 +172,11 @@ scripts/seed.ts   # database seed script
 
 ## Notes on a few implementation decisions
 
+- **Timezone**: the app runs on `Australia/Sydney` (AEST/AEDT, switching
+  automatically) regardless of the server's or browser's zone. Use the helpers in
+  `lib/utils/timezone.ts` and `lib/usage/period.ts` rather than `getMonth()` or
+  `getDate()`. Exceptions kept in UTC: SLASH API dates, and the timestamps in
+  imported CDR files (including the month they are billed to).
 - **CDR aggregation** sums `Volume In/Out/Total Bundle` across all matched rows for a billing period, per the literal aggregation rule in the CDR spec. The real sample file's own grand-totals row doesn't total those particular columns (only the data-volume columns), which is worth knowing if you're reconciling numbers against a source export by eye.
 - **Invoice status flow** is `DRAFT → DUE (on send) → OVERDUE (auto, once the due date passes) → PAID`. The `SENT` status exists in the schema for flexibility but the app moves straight to `DUE` on send, matching how the UI only ever surfaces Due/Overdue badges for outstanding bills.
 - **"Revenue by Usage Type"** on the admin dashboard is derived from actual invoice line-item categories we track (plan subscriptions, data overage, voice overage) rather than a fixed Satellite/Mobile/National/International taxonomy the data model has no way to represent.

@@ -2,6 +2,12 @@ import "server-only";
 import { connectDB } from "@/lib/db/connect";
 import { Subscription } from "@/models/Subscription";
 import { UsageRecord } from "@/models/UsageRecord";
+import { getVesselHourlySpeeds } from "@/lib/starlink/connectivity";
+import type { SlashConnectivityHistoryPoint } from "@/lib/starlink/types";
+import { hourlyRangeStart, sumHourlyUsage } from "@/lib/portal/usageRange";
+import { aggregateAccountPeriod, aggregateByPeriod, resolveVesselUsage, toGB } from "@/lib/usage/aggregate";
+import { currentDayOfMonth, currentPeriodMonth, daysInPeriod, previousPeriodMonth } from "@/lib/usage/period";
+import { billableBytes, syncAccountUsage } from "@/lib/usage/sync";
 import { getVessel } from "@/lib/starlink/vessels";
 import { getVesselServicePlan } from "@/lib/starlink/service-plans";
 import { getVesselDataUsage, getVesselDataUsageHistory } from "@/lib/starlink/usage";
@@ -9,77 +15,107 @@ import { describeStarlinkError, friendlyStarlinkErrorMessage } from "@/lib/starl
 import type { PortalAccount } from "@/lib/accounts/access";
 import type {
   PortalDailyUsageRow,
+  PortalHourlyUsageRow,
   PortalPlanInfo,
   PortalServiceLinePlan,
-  PortalUsageHistoryRow,
   PortalUsageInfo,
+  PortalVesselPlan,
 } from "@/lib/types/portal";
 
 // Account-scoped portal data. Callers pass the account from a PortalContext,
 // which has already been authorized for the logged-in user.
 
-const GB = 1_000_000_000;
-const toGB = (bytes: number | null | undefined) => Math.round(((bytes ?? 0) / GB) * 100) / 100;
-
-export function currentPeriodMonth(): string {
-  const d = new Date();
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-export function daysInMonth(periodMonth: string): number {
-  const year = Number(periodMonth.slice(0, 4));
-  const month = Number(periodMonth.slice(4, 6));
-  return new Date(year, month, 0).getDate();
-}
+export { currentPeriodMonth };
 
 export function dayOfMonthOrFull(periodMonth: string): number {
-  const now = new Date();
-  const isCurrentMonth = currentPeriodMonth() === periodMonth;
-  return isCurrentMonth ? now.getDate() : daysInMonth(periodMonth);
+  return currentPeriodMonth() === periodMonth ? currentDayOfMonth() : daysInPeriod(periodMonth);
 }
 
-/** Hybrid Networks subscription on the account (database). */
-export async function getActivePlanInfo(accountId: string): Promise<PortalPlanInfo | null> {
+type PlanLean = {
+  name: string;
+  provider: string;
+  monthlyPrice: number;
+  currency: string;
+  dataAllowanceGB?: number | null;
+  voiceMinutes?: number | null;
+  smsCount?: number | null;
+  speedMbps?: number | null;
+  sharedRatio?: string | null;
+};
+
+/** Every vessel on the account with its own plan and recorded usage for the month (database). */
+export async function getVesselPlans(account: PortalAccount, periodMonth: string): Promise<PortalVesselPlan[]> {
   await connectDB();
-  const subscription = await Subscription.findOne({ customerAccount: accountId, status: "ACTIVE" })
-    .sort({ createdAt: -1 })
-    .populate("plan");
-  if (!subscription) return null;
+  const [subscriptions, usageRows] = await Promise.all([
+    Subscription.find({ customerAccount: account.id, status: "ACTIVE" }).sort({ createdAt: -1 }).populate("plan").lean(),
+    UsageRecord.find({ customerAccount: account.id, periodMonth }).lean(),
+  ]);
 
-  const plan = subscription.plan as unknown as {
-    name: string;
-    provider: string;
-    monthlyPrice: number;
-    currency: string;
-    dataAllowanceGB: number | null;
-    voiceMinutes: number | null;
-    smsCount: number | null;
-    speedMbps: number | null;
-    sharedRatio: string;
-  } | null;
-  if (!plan) return null;
-
-  return {
-    planName: plan.name,
-    provider: plan.provider,
-    monthlyPrice: plan.monthlyPrice,
-    currency: plan.currency,
-    dataAllowanceGB: plan.dataAllowanceGB ?? null,
-    voiceMinutes: plan.voiceMinutes ?? null,
-    smsCount: plan.smsCount ?? null,
-    speedMbps: plan.speedMbps ?? null,
-    sharedRatio: plan.sharedRatio ?? "",
-    staticIp: subscription.staticIp ?? "",
-    subscriptionStatus: subscription.status,
-    startDate: subscription.startDate?.toISOString() ?? "",
-    terminalIds: subscription.terminalIds ?? [],
+  const toPlanInfo = (sub: (typeof subscriptions)[number] | undefined): PortalPlanInfo | null => {
+    const plan = sub?.plan as unknown as PlanLean | null | undefined;
+    if (!sub || !plan) return null;
+    return {
+      planName: plan.name,
+      provider: plan.provider,
+      monthlyPrice: plan.monthlyPrice,
+      currency: plan.currency,
+      dataAllowanceGB: plan.dataAllowanceGB ?? null,
+      voiceMinutes: plan.voiceMinutes ?? null,
+      smsCount: plan.smsCount ?? null,
+      speedMbps: plan.speedMbps ?? null,
+      sharedRatio: plan.sharedRatio ?? "",
+      staticIp: sub.staticIp ?? "",
+      subscriptionStatus: sub.status,
+      startDate: sub.startDate ? new Date(sub.startDate).toISOString() : "",
+      terminalIds: sub.terminalIds ?? [],
+    };
   };
+
+  const rows = account.starlinkVesselIds.map((vesselId): PortalVesselPlan => {
+    const sub = subscriptions.find((s) => s.vesselId === vesselId);
+    const usage = resolveVesselUsage(usageRows, vesselId, account.starlinkVesselIds);
+    return {
+      vesselId,
+      vesselName: sub?.vesselName ?? "",
+      plan: toPlanInfo(sub),
+      usedGB: usage ? toGB(usage.volumeDataBytes) : null,
+      usedVoiceMin: usage?.volumeMin ?? 0,
+    };
+  });
+
+  // A plan from before per-vessel plans, on an account without vessels.
+  const accountPlan = rows.some((r) => r.plan) ? null : toPlanInfo(subscriptions.find((s) => !s.vesselId));
+  if (accountPlan) {
+    const usage = usageRows.length > 0 ? aggregateAccountPeriod(usageRows) : null;
+    rows.unshift({
+      vesselId: "",
+      vesselName: "",
+      plan: accountPlan,
+      usedGB: usage ? toGB(usage.volumeDataBytes) : null,
+      usedVoiceMin: usage?.volumeMin ?? 0,
+    });
+  }
+  return rows;
 }
 
-/** CDR-derived usage for one month (database). */
+/**
+ * The account's data allowance: the sum over its vessels' plans. null when a
+ * plan is unlimited or a vessel has no plan, because no total then applies.
+ */
+export function totalAllowanceGB(vessels: PortalVesselPlan[]): number | null {
+  if (vessels.length === 0) return null;
+  let total = 0;
+  for (const v of vessels) {
+    if (!v.plan || v.plan.dataAllowanceGB === null) return null;
+    total += v.plan.dataAllowanceGB;
+  }
+  return total;
+}
+
+/** Recorded usage for one month, summed over the account's vessels (database). */
 export async function getUsageForPeriod(accountId: string, periodMonth: string): Promise<PortalUsageInfo | null> {
   await connectDB();
-  const usage = await UsageRecord.findOne({ customerAccount: accountId, periodMonth });
+  const usage = aggregateByPeriod(await UsageRecord.find({ customerAccount: accountId, periodMonth }).lean()).get(periodMonth);
   if (!usage) return null;
 
   const dayCount = dayOfMonthOrFull(periodMonth);
@@ -88,27 +124,29 @@ export async function getUsageForPeriod(accountId: string, periodMonth: string):
   return {
     periodMonth,
     volumeDataGB: dataGB,
-    volumeMin: usage.volumeMin ?? 0,
-    volumeMsg: usage.volumeMsg ?? 0,
+    volumeMin: usage.volumeMin,
+    volumeMsg: usage.volumeMsg,
     volumeInBundleGB: toGB(usage.volumeInBundleBytes),
     dailyAverageGB: dayCount > 0 ? Math.round((dataGB / dayCount) * 100) / 100 : 0,
   };
 }
 
-/** Last 12 months of CDR-derived usage for the account (database). */
-export async function getUsageHistory(accountId: string): Promise<PortalUsageHistoryRow[]> {
+/**
+ * Refreshes the stored usage of the account's vessels for this and last month.
+ * Run it with after(), so the customer never waits for it. Last month is
+ * included because its final days arrive after the month has ended.
+ */
+export async function refreshAccountUsage(customerId: string, account: PortalAccount): Promise<void> {
   await connectDB();
-  const since = new Date();
-  since.setMonth(since.getMonth() - 12);
-  const cutoff = `${since.getFullYear()}${String(since.getMonth() + 1).padStart(2, "0")}`;
-  const records = await UsageRecord.find({ customerAccount: accountId, periodMonth: { $gte: cutoff } })
-    .sort({ periodMonth: 1 })
-    .lean();
-  return records.map((r) => ({
-    periodMonth: r.periodMonth,
-    volumeDataGB: toGB(r.volumeDataBytes),
-    volumeMin: r.volumeMin ?? 0,
-  }));
+  for (const periodMonth of [currentPeriodMonth(), previousPeriodMonth()]) {
+    await syncAccountUsage({
+      customerId,
+      accountId: account.id,
+      accountVesselIds: account.starlinkVesselIds,
+      periodMonth,
+      maxAgeMs: 60 * 60 * 1000,
+    });
+  }
 }
 
 function nullableNumber(v: number | null | undefined): number | null {
@@ -135,7 +173,6 @@ export async function getServiceLinePlans(account: PortalAccount): Promise<Porta
         serviceLineNumber: v?.serviceLineNumber ?? "",
         displayName: v?.serviceLineNickname || v?.vesselName || "Starlink service line",
         serviceLineActive: v ? v.serviceLineActive : null,
-        planName: p?.planName ?? null,
         allocatedDataGB: nullableNumber(p?.allocatedDataGB),
         priorityDataGB: nullableNumber(p?.priorityDataGB),
         standardDataGB: nullableNumber(p?.standardDataGB),
@@ -155,6 +192,7 @@ export async function getServiceLinePlans(account: PortalAccount): Promise<Porta
               optInPriorityGB: u.optInPriorityGB,
               nonBillableGB: u.nonBillableGB,
               totalGB: u.totalGB,
+              billableGB: toGB(billableBytes(u)),
               billingCycleStart: u.billingCycleStart,
               billingCycleEnd: u.billingCycleEnd,
               lastUpdatedAt: u.lastUpdatedAt ?? null,
@@ -166,14 +204,56 @@ export async function getServiceLinePlans(account: PortalAccount): Promise<Porta
   );
 }
 
-/** Daily usage for the last `days` days (max 60), summed across the account's service lines (SLASH). */
+/** Estimated data per hour for the last `hours` hours, summed across the account's vessels. */
+export async function getHourlyUsage(
+  account: PortalAccount,
+  hours: number
+): Promise<{ rows: PortalHourlyUsageRow[]; error: string | null }> {
+  if (account.starlinkVesselIds.length === 0) return { rows: [], error: null };
+  const now = new Date();
+  const start = hourlyRangeStart(hours, now);
+  const results = await Promise.allSettled(account.starlinkVesselIds.map((id) => getVesselHourlySpeeds(id, start)));
+
+  const loaded: SlashConnectivityHistoryPoint[][] = [];
+  let error: string | null = null;
+  for (const r of results) {
+    if (r.status === "fulfilled") {
+      loaded.push(r.value);
+      continue;
+    }
+    console.error(`[portal] SLASH hourly speeds: ${describeStarlinkError(r.reason)}`);
+    error = friendlyStarlinkErrorMessage(r.reason);
+  }
+  return { rows: loaded.some((points) => points.length > 0) ? sumHourlyUsage(loaded, hours, now) : [], error };
+}
+
+/** Estimated data used over the last 24 hours, keyed by vessel ID. */
+export async function getVesselLast24HoursUsage(account: PortalAccount): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  if (account.starlinkVesselIds.length === 0) return map;
+  const now = new Date();
+  const start = hourlyRangeStart(24, now);
+  const results = await Promise.allSettled(
+    account.starlinkVesselIds.map(async (id) => ({ id, points: await getVesselHourlySpeeds(id, start) }))
+  );
+  for (const r of results) {
+    if (r.status !== "fulfilled") continue;
+    const rows = sumHourlyUsage([r.value.points], 24, now);
+    const total = rows.reduce((sum, row) => sum + row.dataGB, 0);
+    map.set(r.value.id, Math.round(total * 100) / 100);
+  }
+  return map;
+}
+
+/** Daily usage for the last `days` UTC days including today (max 60), summed across the account's service lines (SLASH). */
 export async function getDailyUsage(
   account: PortalAccount,
   days = 30
 ): Promise<{ rows: PortalDailyUsageRow[]; error: string | null }> {
   if (account.starlinkVesselIds.length === 0) return { rows: [], error: null };
-  const end = new Date();
-  const start = new Date(end.getTime() - Math.min(days, 60) * 24 * 60 * 60 * 1000);
+  // Whole five minutes, so repeat visits hit the cached response.
+  const end = new Date(Math.floor(Date.now() / 300_000) * 300_000);
+  const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate() - (Math.min(days, 60) - 1)));
 
   const results = await Promise.allSettled(
     account.starlinkVesselIds.map((id) => getVesselDataUsageHistory(id, { startDate: start, endDate: end }))

@@ -7,10 +7,10 @@ import { UsageRecord } from "@/models/UsageRecord";
 import { getCurrentUser } from "@/lib/auth/dal";
 import { syncOverdueStatuses } from "@/lib/billing/statusSync";
 import { getBillingStats, buildPlanSpecLabel } from "@/lib/billing/billingStats";
+import { invoiceVesselHeadline, planLabel } from "@/lib/billing/vesselLines";
+import { aggregateByPeriod, toGB } from "@/lib/usage/aggregate";
 import { BillingPageClient } from "@/components/admin/BillingPageClient";
 import type { BillableCustomerOption, InvoiceListRow, TrashedInvoiceRow } from "@/lib/types/billing";
-
-const GB = 1_000_000_000;
 
 export const metadata: Metadata = {
   title: "Billing | Hybrid Networks Admin",
@@ -85,18 +85,27 @@ export default async function BillingPage({
     .populate("customerAccount", "accountNumber")
     .lean();
 
-  const planByAccount = new Map(
-    activeSubs
-      .filter((s) => s.customerAccount)
-      .map((s) => [(s.customerAccount as unknown as { _id: { toString(): string } })._id.toString(), s.plan as unknown as Record<string, unknown>])
-  );
+  // Fallbacks for bills without vessel lines (created before vessel billing, or
+  // from CDR charges): the account's current plans and its total usage.
+  const planNamesByAccount = new Map<string, string[]>();
+  for (const s of activeSubs) {
+    const accountId = (s.customerAccount as unknown as { _id: { toString(): string } } | null)?._id.toString();
+    const plan = s.plan as unknown as { name: string } | null;
+    if (accountId && plan) planNamesByAccount.set(accountId, [...(planNamesByAccount.get(accountId) ?? []), plan.name]);
+  }
 
   const usageRecords = await UsageRecord.find({
     customer: { $in: customers.map((c) => c._id) },
   }).lean();
-  const usageByAccountPeriod = new Map(
-    usageRecords.map((u) => [`${u.customerAccount?.toString() ?? u.customer.toString()}|${u.periodMonth}`, u.volumeDataBytes ?? 0])
-  );
+  const usageRowsByAccount = new Map<string, typeof usageRecords>();
+  for (const u of usageRecords) {
+    const key = u.customerAccount?.toString() ?? u.customer.toString();
+    const list = usageRowsByAccount.get(key);
+    if (list) list.push(u);
+    else usageRowsByAccount.set(key, [u]);
+  }
+  const accountUsageGB = (accountKey: string, periodMonth: string) =>
+    toGB(aggregateByPeriod(usageRowsByAccount.get(accountKey) ?? []).get(periodMonth)?.volumeDataBytes);
 
   let rows: InvoiceListRow[] = invoices.map((inv) => {
     const customer = inv.customer as unknown as {
@@ -108,7 +117,7 @@ export default async function BillingPage({
     } | null;
     const cid = customer?._id?.toString() ?? "";
     const accountKey = inv.customerAccount?.toString() ?? cid;
-    const plan = planByAccount.get(accountKey) as { name?: string } | undefined;
+    const billed = invoiceVesselHeadline(inv.lineItems);
     return {
       id: inv._id.toString(),
       invoiceNumber: inv.invoiceNumber,
@@ -117,8 +126,8 @@ export default async function BillingPage({
       customerCode: inv.accountNumber || customer?.customerCode || "",
       vendor: customer?.vendor ?? "--",
       cardName: customer?.cardName ?? "--",
-      planName: plan?.name ?? "--",
-      usageGB: Math.round(((usageByAccountPeriod.get(`${accountKey}|${inv.periodMonth}`) ?? 0) / GB) * 100) / 100,
+      planName: (billed?.planName ?? planLabel(planNamesByAccount.get(accountKey) ?? [])) || "--",
+      usageGB: billed?.usageGB ?? accountUsageGB(accountKey, inv.periodMonth),
       periodMonth: inv.periodMonth,
       issueDate: (inv.issueDate as Date).toISOString(),
       dueDate: (inv.dueDate as Date).toISOString(),
@@ -140,37 +149,45 @@ export default async function BillingPage({
     );
   }
 
-  // One option per Customer Account with an active subscription.
+  // One option per Customer Account, listing its vessels with an active plan.
   const customerById = new Map(customers.map((c) => [c._id.toString(), c]));
-  const customerOptions: BillableCustomerOption[] = activeSubs
-    .filter((s) => s.customerAccount && s.plan && customerById.has(s.customer.toString()))
-    .map((s) => {
-      const c = customerById.get(s.customer.toString())!;
-      const account = s.customerAccount as unknown as { _id: { toString(): string }; accountNumber: string };
-      const plan = s.plan as unknown as {
-        _id: string;
-        name: string;
-        provider: string;
-        monthlyPrice: number;
-        currency: string;
-        speedMbps?: number | null;
-        sharedRatio?: string | null;
-        dataAllowanceGB?: number | null;
-      };
-      return {
-        id: c._id.toString(),
-        accountId: account._id.toString(),
-        label: `${c.name} (${account.accountNumber})`,
-        customerCode: account.accountNumber,
-        customerSince: (c.createdAt as Date).toISOString(),
-        planId: plan._id.toString(),
+  const optionByAccount = new Map<string, BillableCustomerOption>();
+  for (const s of activeSubs) {
+    const c = customerById.get(s.customer.toString());
+    const account = s.customerAccount as unknown as { _id: { toString(): string }; accountNumber: string } | null;
+    const plan = s.plan as unknown as {
+      name: string;
+      provider: string;
+      monthlyPrice: number;
+      currency?: string | null;
+      speedMbps?: number | null;
+      sharedRatio?: string | null;
+      dataAllowanceGB?: number | null;
+    } | null;
+    if (!c || !account || !plan) continue;
+    const accountId = account._id.toString();
+    const option = optionByAccount.get(accountId) ?? {
+      id: c._id.toString(),
+      accountId,
+      label: `${c.name} (${account.accountNumber})`,
+      customerCode: account.accountNumber,
+      customerSince: (c.createdAt as Date).toISOString(),
+      planLabel: planLabel(planNamesByAccount.get(accountId) ?? []),
+      vessels: [],
+    };
+    if (s.vesselId) {
+      option.vessels.push({
+        vesselId: s.vesselId,
+        vesselName: s.vesselName ?? "",
         planName: plan.name,
-        planProvider: plan.provider,
         planSpecLabel: buildPlanSpecLabel(plan),
-        planMonthlyPrice: plan.monthlyPrice,
-        planCurrency: plan.currency ?? "USD",
-      };
-    });
+        monthlyPrice: plan.monthlyPrice,
+        currency: plan.currency ?? "USD",
+      });
+    }
+    optionByAccount.set(accountId, option);
+  }
+  const customerOptions = Array.from(optionByAccount.values());
 
   return (
     <div className="space-y-6">

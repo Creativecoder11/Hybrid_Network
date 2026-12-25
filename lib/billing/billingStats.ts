@@ -1,33 +1,20 @@
 import "server-only";
 import { Invoice } from "@/models/Invoice";
 import type { BillingStats } from "@/lib/types/billing";
-
-const APP_TIMEZONE = "Asia/Dhaka";
+import { currentPeriodMonth, daysInPeriod, daysLeftInMonth, previousPeriodMonth } from "@/lib/usage/period";
+import { formatPeriodMonth } from "@/lib/utils/format";
 
 function currentAndPrevPeriod(): { current: string; prev: string } {
   const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const current = `${year}${String(month + 1).padStart(2, "0")}`;
-  const prevDate = new Date(year, month - 1, 1);
-  const prev = `${prevDate.getFullYear()}${String(prevDate.getMonth() + 1).padStart(2, "0")}`;
-  return { current, prev };
+  return { current: currentPeriodMonth(now), prev: previousPeriodMonth(now) };
 }
 
-export function currentBillingCycle(): { periodMonth: string; cycleLabel: string; cycleDaysLeft: number } {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const lastDay = new Date(year, month + 1, 0).getDate();
-  const monthName = new Intl.DateTimeFormat("en-GB", { month: "long", timeZone: APP_TIMEZONE }).format(now);
-  const cycleDaysLeft = Math.max(
-    0,
-    Math.ceil((new Date(year, month + 1, 0).getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-  );
+export function currentBillingCycle(now = new Date()): { periodMonth: string; cycleLabel: string; cycleDaysLeft: number } {
+  const periodMonth = currentPeriodMonth(now);
   return {
-    periodMonth: `${year}${String(month + 1).padStart(2, "0")}`,
-    cycleLabel: `1–${lastDay} ${monthName} ${year}`,
-    cycleDaysLeft,
+    periodMonth,
+    cycleLabel: `1–${daysInPeriod(periodMonth)} ${formatPeriodMonth(periodMonth)}`,
+    cycleDaysLeft: daysLeftInMonth(now),
   };
 }
 

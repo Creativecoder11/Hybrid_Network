@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
+import { currentPeriodMonth, periodInputValue } from "@/lib/usage/period";
 import {
   Plus,
   Bell,
@@ -199,12 +200,7 @@ export function BillingPageClient({
     }
   }
 
-  const now = new Date();
-  const defaultYear = now.getFullYear();
-  const defaultMonth = String(now.getMonth() + 1).padStart(2, "0");
-  const periodValue = period
-    ? `${period.slice(0, 4)}-${period.slice(4, 6)}`
-    : `${defaultYear}-${defaultMonth}`;
+  const periodValue = periodInputValue(period || currentPeriodMonth());
 
   const exportHref = `/api/admin/billing/export?status=${status}&customerId=${customerId}&period=${period}`;
 

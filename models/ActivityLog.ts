@@ -21,6 +21,8 @@ export const ACTIVITY_ACTIONS = [
   "PLAN_CREATED",
   "PLAN_UPDATED",
   "PLAN_CHANGED",
+  "PORTAL_PREVIEW_STARTED",
+  "PORTAL_PREVIEW_ENDED",
   "CDR_UPLOAD",
   "USAGE_MANUAL_UPDATE",
   "RETAIL_PLAN_CREATED",
@@ -81,6 +83,15 @@ const ActivityLogSchema = new Schema(
 ActivityLogSchema.index({ createdAt: -1 });
 
 export type ActivityLogDoc = InferSchemaType<typeof ActivityLogSchema>;
+
+// A long-running server (dev hot reload) can hold a model compiled with an
+// older action list, which rejects newly added actions. Recompile it then.
+const cachedActions = (
+  mongoose.models.ActivityLog?.schema.path("action") as { options?: { enum?: readonly string[] } } | undefined
+)?.options?.enum;
+if (cachedActions && ACTIVITY_ACTIONS.some((a) => !cachedActions.includes(a))) {
+  mongoose.deleteModel("ActivityLog");
+}
 
 export const ActivityLog: Model<ActivityLogDoc> =
   (mongoose.models.ActivityLog as Model<ActivityLogDoc>) ||

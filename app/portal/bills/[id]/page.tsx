@@ -12,6 +12,8 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { TableContainer, Table, THead, TBody, TR, TH, TD } from "@/components/ui/Table";
+import { InvoiceVesselTable } from "@/components/ui/InvoiceVesselTable";
+import { summarizeInvoiceVessels } from "@/lib/billing/vesselLines";
 import { formatCurrency, formatDate, formatPeriodMonth } from "@/lib/utils/format";
 
 import Image from "next/image";
@@ -151,6 +153,8 @@ export default async function PortalBillDetailPage({ params }: { params: Promise
             </p>
           </div>
         </div>
+
+      <InvoiceVesselTable vessels={summarizeInvoiceVessels(invoice.lineItems)} currency={invoice.currency ?? "USD"} />
 
       <TableContainer>
         <Table>

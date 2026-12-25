@@ -29,6 +29,8 @@ export type InvoicePdfData = {
   /** PNG logo (white wordmark, drawn on the navy header band). */
   logo: Buffer | null;
   lineItems: { description: string; quantity: number; unit: string; unitPrice: number; amount: number }[];
+  /** Plan, usage and charges per vessel; empty for bills without vessels. */
+  vessels: { vesselId: string; vesselName: string; planName: string; usageGB: number | null; amount: number }[];
   subtotal: number;
   taxLabel: string;
   taxRate: number;
@@ -96,6 +98,16 @@ const styles = StyleSheet.create({
   cQty: { width: "14%", textAlign: "right" },
   cUnit: { width: "16%", textAlign: "right" },
   cAmt: { width: "18%", textAlign: "right" },
+
+  sectionTitle: { fontSize: 9, fontWeight: 700, color: INK, marginBottom: 5 },
+  vesselTable: { marginBottom: 16, borderWidth: 1, borderColor: LINE, borderRadius: 4 },
+  vesselHead: { flexDirection: "row", backgroundColor: "#F3F4F6", paddingVertical: 6, paddingHorizontal: 10 },
+  vesselTh: { fontSize: 7.5, fontWeight: 700, color: "#4B5563" },
+  vesselSub: { fontSize: 7, color: MUTED, marginTop: 1 },
+  cVessel: { width: "38%", paddingRight: 6 },
+  cPlan: { width: "28%", paddingRight: 6 },
+  cUsage: { width: "16%", textAlign: "right" },
+  cCharge: { width: "18%", textAlign: "right" },
 
   totals: { alignSelf: "flex-end", width: "46%", marginTop: 10 },
   totalsRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 },
@@ -227,6 +239,32 @@ export function InvoiceDocument({ data }: { data: InvoicePdfData }) {
             <Meta label="Customer ID" value={data.customer.customerId} />
             <Meta label="Billing Period" value={data.billingPeriod} />
           </View>
+
+          {data.vessels.length > 0 ? (
+            <View>
+              <Text style={styles.sectionTitle}>Plan and usage by vessel</Text>
+              <View style={styles.vesselTable}>
+                <View style={styles.vesselHead}>
+                  <Text style={[styles.vesselTh, styles.cVessel]}>Vessel</Text>
+                  <Text style={[styles.vesselTh, styles.cPlan]}>Plan</Text>
+                  <Text style={[styles.vesselTh, styles.cUsage]}>Data used</Text>
+                  <Text style={[styles.vesselTh, styles.cCharge]}>Charges</Text>
+                </View>
+                {data.vessels.map((v) => (
+                  <View style={styles.tr} key={v.vesselId} wrap={false}>
+                    <View style={styles.cVessel}>
+                      <Text style={styles.td}>{v.vesselName}</Text>
+                      {v.vesselName !== v.vesselId ? <Text style={styles.vesselSub}>{v.vesselId}</Text> : null}
+                    </View>
+                    <Text style={[styles.td, styles.cPlan]}>{v.planName || "--"}</Text>
+                    <Text style={[styles.td, styles.cUsage]}>{v.usageGB === null ? "--" : `${v.usageGB.toFixed(2)} GB`}</Text>
+                    <Text style={[styles.td, styles.cCharge]}>{money(v.amount, data.currency)}</Text>
+                  </View>
+                ))}
+              </View>
+              <Text style={styles.sectionTitle}>Charges</Text>
+            </View>
+          ) : null}
 
           <View style={styles.table}>
             <View style={styles.thead}>

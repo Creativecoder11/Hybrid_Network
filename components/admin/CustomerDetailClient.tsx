@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -10,13 +10,14 @@ import {
   CheckCircle2,
   Trash2,
   ArrowLeft,
-  Wifi,
   Radio,
   Plus,
   Building2,
   UserPlus,
   KeyRound,
   Satellite,
+  RefreshCw,
+  MonitorPlay,
 } from "lucide-react";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/Card";
@@ -28,6 +29,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { CustomerFormModal } from "@/components/admin/CustomerFormModal";
 import { UsageHistoryEditModal } from "@/components/admin/UsageHistoryEditModal";
 import { CustomerAccountFormModal } from "@/components/admin/CustomerAccountFormModal";
+import { VesselPlanModal } from "@/components/admin/VesselPlanModal";
 import { PortalUserModal } from "@/components/admin/PortalUserModal";
 import { DeleteConfirmModal } from "@/components/ui/DeleteConfirmModal";
 import { Switch } from "@/components/ui/Switch";
@@ -38,7 +40,8 @@ import {
   reactivateCustomerAction,
   setCustomerTrackingAction,
 } from "@/lib/actions/customers";
-import { deleteCustomerAccountAction } from "@/lib/actions/accounts";
+import { deleteCustomerAccountAction, syncCustomerUsageAction } from "@/lib/actions/accounts";
+import { startPortalPreviewAction } from "@/lib/actions/portalPreview";
 import {
   deletePortalUserAction,
   reinvitePortalUserAction,
@@ -46,6 +49,7 @@ import {
 } from "@/lib/actions/portalUsers";
 import { displayOrDash, formatCurrency, formatDate, formatDateTime, formatPeriodMonth } from "@/lib/utils/format";
 import type {
+  AccountVesselRow,
   ActivityLogRow,
   CdrRecordRow,
   CustomerAccountRow,
@@ -54,6 +58,7 @@ import type {
   PlanOption,
   PortalUserRow,
   UsageHistoryRow,
+  UsageTotalRow,
 } from "@/lib/types/admin";
 
 const STATUS_LABEL: Record<CustomerDetail["status"], string> = {
@@ -72,6 +77,11 @@ const STATUS_TONE: Record<CustomerDetail["status"], "green" | "amber" | "red"> =
   SUSPENDED: "amber",
   INVITED: "red",
 };
+
+function accountPlanNames(a: CustomerAccountRow): string[] {
+  const names = a.vessels.map((v) => v.planName).filter(Boolean);
+  return Array.from(new Set(a.accountPlan ? [...names, a.accountPlan.planName] : names));
+}
 
 function InfoRow({ label, value }: { label: string; value?: string | null }) {
   return (
@@ -114,6 +124,7 @@ export function CustomerDetailClient({
   accounts,
   portalUsers,
   usageHistory,
+  usageTotals,
   invoices,
   cdrRecords,
   activity,
@@ -124,6 +135,7 @@ export function CustomerDetailClient({
   accounts: CustomerAccountRow[];
   portalUsers: PortalUserRow[];
   usageHistory: UsageHistoryRow[];
+  usageTotals: UsageTotalRow[];
   invoices: InvoiceRow[];
   cdrRecords: CdrRecordRow[];
   activity: ActivityLogRow[];
@@ -135,10 +147,29 @@ export function CustomerDetailClient({
   const [editingUsage, setEditingUsage] = useState<UsageHistoryRow | "new" | null>(null);
   const [editingAccount, setEditingAccount] = useState<CustomerAccountRow | "new" | null>(null);
   const [editingUser, setEditingUser] = useState<PortalUserRow | "new" | null>(null);
+  const [editingVessel, setEditingVessel] = useState<AccountVesselRow | null>(null);
+  const vessels = accounts.flatMap((a) => a.vessels);
   const accountNumberById = new Map(accounts.map((a) => [a.id, a.accountNumber]));
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [trackingEnabled, setTrackingEnabled] = useState(customer.trackingEnabled !== false);
+  const [isPreviewPending, startPreviewTransition] = useTransition();
+  const [previewingUserId, setPreviewingUserId] = useState<string | null>(null);
+
+  /**
+   * Opens the customer portal read-only as this customer's main login, or as one
+   * of its portal users. The action redirects on success; errors come back here.
+   */
+  function handlePreview(portalUserId?: string) {
+    setPreviewingUserId(portalUserId ?? customer.id);
+    startPreviewTransition(async () => {
+      const result = await startPortalPreviewAction(customer.id, portalUserId ?? null);
+      if (result?.error) {
+        toast.error(result.error);
+        setPreviewingUserId(null);
+      }
+    });
+  }
 
   async function handleToggleTracking(nextVal: boolean) {
     const previous = trackingEnabled;
@@ -199,10 +230,26 @@ export function CustomerDetailClient({
             {customer.customerId} · {accounts.length} account{accounts.length === 1 ? "" : "s"} · {customer.email}
           </span>
         </div>
-        <Button onClick={() => setEditOpen(true)}>
-          <Pencil className="size-4" />
-          Edit Customer
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => handlePreview()}
+            loading={isPreviewPending && previewingUserId === customer.id}
+            disabled={customer.status === "SUSPENDED" || isPreviewPending}
+            title={
+              customer.status === "SUSPENDED"
+                ? "Reactivate the customer to preview their portal"
+                : "Open the customer portal as this customer, read-only"
+            }
+          >
+            <MonitorPlay className="size-4" />
+            Preview Portal
+          </Button>
+          <Button onClick={() => setEditOpen(true)}>
+            <Pencil className="size-4" />
+            Edit Customer
+          </Button>
+        </div>
       </div>
 
       <Tabs
@@ -252,7 +299,7 @@ export function CustomerDetailClient({
                   <Card className="lg:col-span-2">
                     <CardContent className="pt-5">
                       <p className="mb-3 text-xs font-bold uppercase tracking-wider text-accent-green">
-                        Usage This Period
+                        Usage This Month, All Vessels
                       </p>
                       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                         <div>
@@ -289,8 +336,8 @@ export function CustomerDetailClient({
               <div className="space-y-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <p className="text-sm text-text-muted">
-                    Each account number is a Customer Code used to allocate CDR records. Devices, plans, usage and bills
-                    are kept per account.
+                    Each account number is a Customer Code used to allocate CDR records. Vessels are linked
+                    to an account, and each vessel has its own plan.
                   </p>
                   <Button size="sm" onClick={() => setEditingAccount("new")}>
                     <Plus className="size-4" />
@@ -311,7 +358,7 @@ export function CustomerDetailClient({
                           <TH>Account Number</TH>
                           <TH>Name</TH>
                           <TH>Starlink Vessels</TH>
-                          <TH>Plan</TH>
+                          <TH>Plans</TH>
                           <TH>Bills</TH>
                           <TH>Status</TH>
                           <TH className="text-right">Actions</TH>
@@ -332,7 +379,19 @@ export function CustomerDetailClient({
                                 </span>
                               )}
                             </TD>
-                            <TD>{a.planName ? <Badge tone="blue">{a.planName}</Badge> : <span className="text-text-muted">--</span>}</TD>
+                            <TD>
+                              {accountPlanNames(a).length > 0 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {accountPlanNames(a).map((name) => (
+                                    <Badge key={name} tone="blue">
+                                      {name}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-text-muted">--</span>
+                              )}
+                            </TD>
                             <TD>{a.invoiceCount}</TD>
                             <TD>
                               <Badge tone={ACCOUNT_TONE[a.status]}>{a.status}</Badge>
@@ -416,6 +475,17 @@ export function CustomerDetailClient({
                             <TD className="text-xs text-text-muted">{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : "Never"}</TD>
                             <TD>
                               <div className="flex flex-wrap items-center justify-end gap-1">
+                                {u.status !== "SUSPENDED" && customer.status !== "SUSPENDED" && (
+                                  <button
+                                    onClick={() => handlePreview(u.isPrimary ? undefined : u.id)}
+                                    disabled={isPreviewPending}
+                                    className="rounded-lg p-1.5 text-text-muted hover:bg-surface-raised hover:text-accent-blue disabled:opacity-50"
+                                    aria-label={`Preview the portal as ${u.name}`}
+                                    title="Preview portal as this user (read-only)"
+                                  >
+                                    <MonitorPlay className="size-4" />
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => setEditingUser(u)}
                                   className="rounded-lg p-1.5 text-text-muted hover:bg-surface-raised hover:text-accent-blue"
@@ -474,47 +544,135 @@ export function CustomerDetailClient({
             ),
           },
           {
-            key: "subscriptions",
-            label: "Subscriptions & Plans",
-            content:
-              customer.subscriptions.length === 0 ? (
-                <EmptyState icon={Wifi} title="No subscriptions" description="This customer has no plan assigned yet." />
-              ) : (
-                <TableContainer>
-                  <Table>
-                    <THead>
-                      <TR>
-                        <TH>Account</TH>
-                        <TH>Plan</TH>
-                        <TH>Provider</TH>
-                        <TH>Price</TH>
-                        <TH>Static IP</TH>
-                        <TH>Terminal IDs</TH>
-                        <TH>Start</TH>
-                        <TH>Status</TH>
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {customer.subscriptions.map((s) => (
-                        <TR key={s.id}>
-                          <TD className="font-mono text-xs">{displayOrDash(s.accountNumber)}</TD>
-                          <TD className="font-medium text-text-primary">{s.planName}</TD>
-                          <TD>{s.planProvider}</TD>
-                          <TD>{formatCurrency(s.monthlyPrice, s.currency)}/mo</TD>
-                          <TD className="font-mono text-xs">{displayOrDash(s.staticIp)}</TD>
-                          <TD className="font-mono text-xs">{s.terminalIds.join(", ") || "--"}</TD>
-                          <TD>{formatDate(s.startDate)}</TD>
-                          <TD>
-                            <Badge tone={s.status === "ACTIVE" ? "green" : s.status === "PAUSED" ? "amber" : "neutral"}>
-                              {s.status}
-                            </Badge>
-                          </TD>
-                        </TR>
-                      ))}
-                    </TBody>
-                  </Table>
-                </TableContainer>
-              ),
+            key: "vessels",
+            label: `Vessels & Plans (${vessels.length})`,
+            content: (
+              <div className="space-y-6">
+                <div className="space-y-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-sm text-text-muted">
+                      Each vessel has its own Service Plan and is billed on its own usage. Link vessels to an account on the
+                      Accounts tab.
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={vessels.length === 0}
+                      loading={pendingAction === "sync-usage"}
+                      onClick={() => runAction("sync-usage", () => syncCustomerUsageAction(customer.id))}
+                    >
+                      <RefreshCw className="size-4" />
+                      Update usage from Starlink
+                    </Button>
+                  </div>
+                  {vessels.length === 0 ? (
+                    <EmptyState
+                      icon={Satellite}
+                      title="No vessels linked"
+                      description="Edit a Customer Account to link its Starlink vessels and choose a plan for each."
+                    />
+                  ) : (
+                    <TableContainer>
+                      <Table>
+                        <THead>
+                          <TR>
+                            <TH>Vessel</TH>
+                            <TH>Account</TH>
+                            <TH>Plan</TH>
+                            <TH>Price</TH>
+                            <TH>Used This Month</TH>
+                            <TH>Allowance</TH>
+                            <TH>Static IP</TH>
+                            <TH className="text-right">Actions</TH>
+                          </TR>
+                        </THead>
+                        <TBody>
+                          {vessels.map((v) => (
+                            <TR key={v.vesselId}>
+                              <TD>
+                                <p className="font-medium text-text-primary">{v.vesselName || "Unnamed vessel"}</p>
+                                <p className="font-mono text-xs text-text-muted">{v.vesselId}</p>
+                              </TD>
+                              <TD className="font-mono text-xs">{v.accountNumber}</TD>
+                              <TD>
+                                {v.planName ? <Badge tone="blue">{v.planName}</Badge> : <Badge tone="amber">No plan</Badge>}
+                              </TD>
+                              <TD>{v.planName ? `${formatCurrency(v.monthlyPrice, v.currency)}/mo` : "--"}</TD>
+                              <TD
+                                className={
+                                  v.usedGB !== null && v.dataAllowanceGB !== null && v.usedGB > v.dataAllowanceGB ? "text-red" : ""
+                                }
+                              >
+                                {v.usedGB === null ? "No data yet" : `${v.usedGB.toFixed(2)} GB`}
+                              </TD>
+                              <TD>{!v.planName ? "--" : v.dataAllowanceGB === null ? "Unlimited" : `${v.dataAllowanceGB} GB`}</TD>
+                              <TD className="font-mono text-xs">{displayOrDash(v.staticIp)}</TD>
+                              <TD className="text-right">
+                                <Button size="sm" variant="outline" onClick={() => setEditingVessel(v)}>
+                                  {v.planName ? "Change plan" : "Assign plan"}
+                                </Button>
+                              </TD>
+                            </TR>
+                          ))}
+                          <TR>
+                            <TD className="font-semibold text-text-primary">Customer total</TD>
+                            <TD />
+                            <TD />
+                            <TD />
+                            <TD className="font-semibold">{(customer.usage?.volumeDataGB ?? 0).toFixed(2)} GB</TD>
+                            <TD />
+                            <TD />
+                            <TD />
+                          </TR>
+                        </TBody>
+                      </Table>
+                    </TableContainer>
+                  )}
+                </div>
+
+                {customer.subscriptions.length > 0 && (
+                  <div className="space-y-3">
+                    <p className="text-sm font-semibold text-text-primary">Plan history</p>
+                    <TableContainer>
+                      <Table>
+                        <THead>
+                          <TR>
+                            <TH>Vessel</TH>
+                            <TH>Account</TH>
+                            <TH>Plan</TH>
+                            <TH>Provider</TH>
+                            <TH>Price</TH>
+                            <TH>Static IP</TH>
+                            <TH>Start</TH>
+                            <TH>End</TH>
+                            <TH>Status</TH>
+                          </TR>
+                        </THead>
+                        <TBody>
+                          {customer.subscriptions.map((s) => (
+                            <TR key={s.id}>
+                              <TD>{s.vesselName || s.vesselId || <span className="text-text-muted">Whole account</span>}</TD>
+                              <TD className="font-mono text-xs">{displayOrDash(s.accountNumber)}</TD>
+                              <TD className="font-medium text-text-primary">{s.planName}</TD>
+                              <TD>{s.planProvider}</TD>
+                              <TD>{formatCurrency(s.monthlyPrice, s.currency)}/mo</TD>
+                              <TD className="font-mono text-xs">{displayOrDash(s.staticIp)}</TD>
+                              <TD>{formatDate(s.startDate)}</TD>
+                              <TD>{s.endDate ? formatDate(s.endDate) : "--"}</TD>
+                              <TD>
+                                <Badge tone={s.status === "ACTIVE" ? "green" : s.status === "PAUSED" ? "amber" : "neutral"}>
+                                  {s.status}
+                                </Badge>
+                              </TD>
+                            </TR>
+                          ))}
+                        </TBody>
+                      </Table>
+                    </TableContainer>
+                  </div>
+                )}
+              </div>
+            ),
           },
           {
             key: "usage",
@@ -524,7 +682,7 @@ export function CustomerDetailClient({
                 <EmptyState
                   icon={Radio}
                   title="No usage history"
-                  description="Usage will appear here after a CDR upload or manual entry."
+                  description="Usage will appear here after a Starlink update, a CDR upload or manual entry."
                   action={
                     accounts.length > 0 ? (
                       <Button size="sm" variant="outline" onClick={() => setEditingUsage("new")}>
@@ -542,10 +700,35 @@ export function CustomerDetailClient({
                     Add manual usage
                   </Button>
                 </div>
+                <p className="text-sm font-semibold text-text-primary">Customer total, all vessels</p>
                 <TableContainer>
                   <Table>
                     <THead>
                       <TR>
+                        <TH>Period</TH>
+                        <TH>Data Used</TH>
+                        <TH>Voice Min</TH>
+                        <TH>SMS</TH>
+                      </TR>
+                    </THead>
+                    <TBody>
+                      {usageTotals.map((t) => (
+                        <TR key={t.periodMonth}>
+                          <TD className="font-medium text-text-primary">{formatPeriodMonth(t.periodMonth)}</TD>
+                          <TD>{t.dataGB.toFixed(2)} GB</TD>
+                          <TD>{t.voiceMin}</TD>
+                          <TD>{t.sms}</TD>
+                        </TR>
+                      ))}
+                    </TBody>
+                  </Table>
+                </TableContainer>
+                <p className="pt-3 text-sm font-semibold text-text-primary">By vessel</p>
+                <TableContainer>
+                  <Table>
+                    <THead>
+                      <TR>
+                        <TH>Vessel</TH>
                         <TH>Account</TH>
                         <TH>Period</TH>
                         <TH>Data Used</TH>
@@ -558,7 +741,14 @@ export function CustomerDetailClient({
                     </THead>
                     <TBody>
                       {usageHistory.map((u) => (
-                        <TR key={`${u.accountId}-${u.periodMonth}`}>
+                        <TR key={`${u.accountId}-${u.vesselId}-${u.periodMonth}`}>
+                          <TD>
+                            {u.vesselName || u.vesselId || (
+                              <span className="text-text-muted" title="CDR usage that isn't tied to one vessel. It is compared with the vessels' total, not added to it.">
+                                Whole account
+                              </span>
+                            )}
+                          </TD>
                           <TD className="font-mono text-xs">{displayOrDash(u.accountNumber)}</TD>
                           <TD className="font-medium text-text-primary">{formatPeriodMonth(u.periodMonth)}</TD>
                           <TD>{u.volumeDataGB.toFixed(2)} GB</TD>
@@ -566,8 +756,8 @@ export function CustomerDetailClient({
                           <TD>{u.volumeMin}</TD>
                           <TD>{u.volumeMsg}</TD>
                           <TD>
-                            <Badge tone={u.source === "CDR" ? "blue" : u.source === "MANUAL" ? "amber" : "green"}>
-                              {u.source}
+                            <Badge tone={u.source === "CDR" ? "blue" : u.source === "MANUAL" ? "amber" : u.source === "SLASH" ? "neutral" : "green"}>
+                              {u.source === "SLASH" ? "STARLINK" : u.source}
                             </Badge>
                           </TD>
                           <TD className="text-right">
@@ -792,7 +982,7 @@ export function CustomerDetailClient({
       />
 
       {editOpen && (
-        <CustomerFormModal customer={customer} plans={plans} onClose={() => {
+        <CustomerFormModal customer={customer} onClose={() => {
           setEditOpen(false);
           router.refresh();
         }} />
@@ -815,6 +1005,17 @@ export function CustomerDetailClient({
           plans={plans}
           onClose={() => {
             setEditingAccount(null);
+            router.refresh();
+          }}
+        />
+      )}
+      {editingVessel && (
+        <VesselPlanModal
+          key={editingVessel.vesselId}
+          vessel={editingVessel}
+          plans={plans}
+          onClose={() => {
+            setEditingVessel(null);
             router.refresh();
           }}
         />

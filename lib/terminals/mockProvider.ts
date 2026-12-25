@@ -1,6 +1,7 @@
 import "server-only";
 import { connectDB } from "@/lib/db/connect";
 import { User } from "@/models/User";
+import { currentPeriodMonth, periodInputValue } from "@/lib/usage/period";
 import { Subscription } from "@/models/Subscription";
 import type {
   TerminalRecord,
@@ -273,12 +274,13 @@ function generateTerminal(seed: SourceCustomer | { iccid: string; vendor: string
       totalBytes: Math.round(monthlyUsageGB * 1e9),
       sessionBytes: Math.round(between(rng, 0.01, 0.6) * 1e9),
       billingPeriodBytes: Math.round(monthlyUsageGB * 1e9),
-      billingPeriodMonth: new Date().toISOString().slice(0, 7),
+      billingPeriodMonth: periodInputValue(currentPeriodMonth()),
     },
     network: {
       latencyMs: isOnline ? Math.round(between(rng, 25, 65)) : 0,
       packetLossPct: isOnline ? round(between(rng, 0, 2.5), 2) : 100,
       uptimePct: round(between(rng, 96, 99.99), 2),
+      uptimeDaysReported: 30,
       downtimeMinutesLast30d: Math.round(between(rng, 0, 180)),
       bandwidthMbps: round(between(rng, 80, 220), 0),
       throughputMbps: isOnline ? round(between(rng, 20, 180), 0) : 0,

@@ -1,3 +1,5 @@
+import type { InvoiceVesselSummary } from "@/lib/billing/vesselLines";
+
 export type InvoiceListRow = {
   id: string;
   invoiceNumber: string;
@@ -36,6 +38,8 @@ export type InvoiceLineItemDetail = {
 export type InvoiceDetail = InvoiceListRow & {
   customerEmail: string;
   lineItems: InvoiceLineItemDetail[];
+  /** Charges per vessel; empty for CDR bills and bills from before vessel billing. */
+  vessels: InvoiceVesselSummary[];
   taxLabel: string;
   taxRate: number;
   taxAmount: number;
@@ -55,19 +59,39 @@ export type TrashedInvoiceRow = {
   deletedAt: string;
 };
 
-/** One Customer Account with an active subscription that can be billed. */
+/** One Customer Account with at least one active plan that can be billed. */
 export type BillableCustomerOption = {
   id: string;
   accountId: string;
   label: string;
   customerCode: string;
   customerSince: string;
-  planId: string;
-  planName: string;
-  planProvider: string;
-  planSpecLabel: string;
-  planMonthlyPrice: number;
-  planCurrency: string;
+  /** Unique plan names on the account, e.g. "Plan A +1". */
+  planLabel: string;
+  /** Vessels with an active plan. Empty when the account still has an account-level plan. */
+  vessels: { vesselId: string; vesselName: string; planName: string; planSpecLabel: string; monthlyPrice: number; currency: string }[];
+};
+
+/** Calculated bill for an account or vessel, before tax and any manual override. */
+export type BillingPreview = {
+  currency: string;
+  taxRate: number;
+  taxLabel: string;
+  subtotal: number;
+  warnings: string[];
+  vessels: {
+    vesselId: string;
+    vesselName: string;
+    planName: string;
+    dataAllowanceGB: number | null;
+    /** null when nothing is recorded for the period. */
+    usedGB: number | null;
+    usedVoiceMin: number;
+    lines: { description: string; amount: number }[];
+    subtotal: number;
+    /** Invoices that already charge this vessel for the same period. */
+    alreadyBilledIn: string[];
+  }[];
 };
 
 export type BillingStats = {

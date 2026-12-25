@@ -1,4 +1,4 @@
-const APP_TIMEZONE = "Asia/Dhaka";
+import { APP_TIMEZONE, calendarDaysUntil } from "@/lib/utils/timezone";
 
 export function bytesToGB(bytes: number | null | undefined): number {
   if (!bytes) return 0;
@@ -71,7 +71,7 @@ export function formatPeriodMonth(periodMonth: string | null | undefined): strin
   if (!periodMonth || periodMonth.length !== 6) return "--";
   const year = periodMonth.slice(0, 4);
   const month = periodMonth.slice(4, 6);
-  const d = new Date(Number(year), Number(month) - 1, 1);
+  const d = new Date(Date.UTC(Number(year), Number(month) - 1, 1));
   return new Intl.DateTimeFormat("en-GB", {
     month: "long",
     year: "numeric",
@@ -82,9 +82,8 @@ export function formatPeriodMonth(periodMonth: string | null | undefined): strin
 export function daysUntil(date: Date | string | null | undefined): number {
   if (!date) return 0;
   const d = typeof date === "string" ? new Date(date) : date;
-  const now = new Date();
-  const diff = d.getTime() - now.getTime();
-  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+  if (Number.isNaN(d.getTime())) return 0;
+  return calendarDaysUntil(d);
 }
 
 export function displayOrDash(value: string | number | null | undefined): string {

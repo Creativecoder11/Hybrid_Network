@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { deriveConnectivity } from "@/lib/terminals/status";
+import { deriveConnectivity, hasTelemetrySample } from "@/lib/terminals/status";
+import { summarizeUptime } from "@/lib/starlink/connectivity";
 import { applyLocationPolicy } from "@/lib/portal/features";
+import { applyCustomerPlan } from "@/lib/portal/terminalPlans";
 import { fmtMbps, fmtPct, fmtUptime, fmtText, NOT_AVAILABLE } from "@/lib/utils/telemetry";
 import { customerAccountSchema, portalUserSchema, parseList } from "@/lib/validations/account";
 import { settingsSchema } from "@/lib/validations/settings";
@@ -35,12 +37,28 @@ test("unavailable telemetry renders as 'Not available', never as 0", () => {
   assert.equal(fmtPct(null), NOT_AVAILABLE);
   assert.equal(fmtPct(0), "0%", "a real 0 reading is still shown");
   assert.equal(fmtMbps(null), NOT_AVAILABLE);
-  assert.equal(fmtMbps(123.4), "123 dB");
-  assert.equal(fmtMbps(4.25), "4.3 dB");
+  assert.equal(fmtMbps(123.4), "123 Mbps");
+  assert.equal(fmtMbps(4.25), "4.3 Mbps");
+  assert.equal(fmtMbps(0.046), "0.05 Mbps");
+  assert.equal(fmtMbps(0.004), "< 0.01 Mbps");
+  assert.equal(fmtMbps(0), "0.0 Mbps");
   assert.equal(fmtUptime(null), NOT_AVAILABLE);
   assert.equal(fmtUptime(3 * 86400 + 4 * 3600), "3d 4h");
   assert.equal(fmtText(""), NOT_AVAILABLE);
   assert.equal(fmtText("2026.09.01.mr12345"), "2026.09.01.mr12345");
+});
+
+test("a dish that never reported has no readings, only placeholders", () => {
+  // What SLASH really returns for one: zeros and Go's zero timestamp.
+  assert.equal(hasTelemetrySample({ lastSeenAt: null, latestTelemetryTimestamp: "0001-01-01T00:00:00Z" }), false);
+  assert.equal(hasTelemetrySample({ lastSeenAt: null, latestTelemetryTimestamp: null }), false);
+  assert.equal(hasTelemetrySample({ lastSeenAt: minutesAgo(1), latestTelemetryTimestamp: minutesAgo(1) }), true);
+});
+
+test("30-day uptime averages only the days the API reports", () => {
+  const day = (avgUptimePercent: number | null) => ({ timestamp: minutesAgo(0), avgUptimePercent });
+  assert.deepEqual(summarizeUptime([day(100), day(50), day(null)]), { avgPct: 75, days: 2 });
+  assert.equal(summarizeUptime([]), null, "no data is not 0% uptime");
 });
 
 test("location policy strips coordinates and history when disabled", () => {
@@ -55,14 +73,28 @@ test("location policy strips coordinates and history when disabled", () => {
   assert.equal(applyLocationPolicy(terminal, { deviceLocation: true, tracking: true }), terminal);
 });
 
+test("customers see their own plan, not Starlink's product code", () => {
+  const code = "nl-enterprise-pool-global-priority-terminal-access-fee-usd";
+  const terminal = {
+    activation: { servicePlan: code },
+    planBilling: { assignedPlan: code, planAllowanceGB: 0, monthlyUsageGB: 168.8, excessUsageGB: 0 },
+  } as unknown as TerminalRecord;
+  const shown = applyCustomerPlan(terminal, { name: "Starlink 500GB", dataAllowanceGB: 500 });
+  assert.equal(shown.planBilling.assignedPlan, "Starlink 500GB");
+  assert.equal(shown.planBilling.planAllowanceGB, 500);
+  assert.ok(!JSON.stringify(shown).includes(code));
+  assert.ok(!JSON.stringify(applyCustomerPlan(terminal, null)).includes(code), "also hidden when no plan is assigned");
+});
+
 test("account form validation", () => {
   const ok = customerAccountSchema.safeParse({
     customerId: "65f000000000000000000001",
     accountNumber: "10001",
-    starlinkVesselIds: parseList("019ff593-6557-785c-ac33-36d11b7f301c\n019ff593-6557-785c-ac33-36d11b7f301c"),
+    vessels: [{ vesselId: "019ff593-6557-785c-ac33-36d11b7f301c" }],
   });
   assert.equal(ok.success, true);
-  if (ok.success) assert.equal(ok.data.starlinkVesselIds.length, 1, "duplicate vessel ids are collapsed");
+  if (ok.success) assert.deepEqual(ok.data.vessels[0], { vesselId: "019ff593-6557-785c-ac33-36d11b7f301c", planId: null, staticIp: "" });
+  assert.deepEqual(parseList("a, b\na"), ["a", "b"], "repeated list values are collapsed");
   assert.equal(customerAccountSchema.safeParse({ customerId: "65f000000000000000000001", accountNumber: "bad code!" }).success, false);
   assert.equal(customerAccountSchema.safeParse({ customerId: "not-an-id", accountNumber: "10001" }).success, false);
 });

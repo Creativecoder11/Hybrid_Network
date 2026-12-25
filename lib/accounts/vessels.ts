@@ -3,6 +3,16 @@ import { CustomerAccount } from "@/models/CustomerAccount";
 import { getVessel } from "@/lib/starlink/vessels";
 import { StarlinkApiError, describeStarlinkError } from "@/lib/starlink/client";
 
+/** The vessel's display name in SLASH, or "" when it can't be read. */
+export async function lookupVesselName(vesselId: string): Promise<string> {
+  try {
+    const vessel = await getVessel(vesselId);
+    return vessel.serviceLineNickname || vessel.vesselName || "";
+  } catch {
+    return "";
+  }
+}
+
 /**
  * A vessel may belong to only one account, and must exist in the SLASH tenant.
  * If SLASH is unreachable the link is still allowed (the admin may be setting

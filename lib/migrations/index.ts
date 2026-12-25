@@ -2,6 +2,7 @@ import { connectDB } from "@/lib/db/connect";
 import { Migration } from "@/models/Migration";
 import { migrateCustomerAccounts } from "./001-customer-accounts";
 import { backfillAccountLinks } from "./002-account-backfill";
+import { migrateToVesselPlans } from "./003-vessel-plans";
 
 // Ordered list of data migrations. Each must be idempotent and
 // non-destructive to records. Deliberately free of `server-only` so the same
@@ -9,6 +10,7 @@ import { backfillAccountLinks } from "./002-account-backfill";
 const MIGRATIONS: { name: string; run: (log: (msg: string) => void) => Promise<unknown> }[] = [
   { name: "001-customer-accounts", run: migrateCustomerAccounts },
   { name: "002-account-backfill", run: backfillAccountLinks },
+  { name: "003-vessel-plans", run: migrateToVesselPlans },
 ];
 
 // A RUNNING row older than this is treated as a crashed run and retried.

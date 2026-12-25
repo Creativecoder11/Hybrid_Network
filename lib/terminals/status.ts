@@ -57,3 +57,12 @@ export function deriveConnectivity(params: {
   }
   return { onlineStatus: "OFFLINE", connectionState: "DISCONNECTED", statusReason: `Last seen ${relative(age)}.` };
 }
+
+/**
+ * False for a device SLASH lists but has no readings for: it then sends 0 for
+ * every metric with a "0001-01-01" timestamp, which must not be shown as data.
+ */
+export function hasTelemetrySample(t: { lastSeenAt?: string | null; latestTelemetryTimestamp?: string | null }): boolean {
+  const at = Date.parse(t.latestTelemetryTimestamp ?? t.lastSeenAt ?? "");
+  return Number.isFinite(at) && at > 0;
+}

@@ -15,19 +15,6 @@ export type NavItem = {
   activeMatch?: (pathname: string) => boolean;
 };
 
-function LogoMark() {
-  return (
-    <Image
-      src="/Hybrid - Logo.svg"
-      alt="Logo"
-      width={173}
-      height={60}
-      loading="eager"
-      className=""
-    />
-  );
-}
-
 export function AppShell({
   navItems,
   brandLabel,
@@ -35,6 +22,11 @@ export function AppShell({
   onExit,
   exitLabel = "Exit Portal",
   topbar,
+  banner,
+  logoSrc = "/Hybrid - Logo.svg",
+  logoWidth = 173,
+  logoHeight = 60,
+  logoClassName,
   children,
 }: {
   navItems: NavItem[];
@@ -43,10 +35,27 @@ export function AppShell({
   onExit: () => void;
   exitLabel?: string;
   topbar?: ReactNode;
+  /** Shown above the top bar on every page and kept in view while scrolling (e.g. the preview-mode banner). */
+  banner?: ReactNode;
+  logoSrc?: string;
+  logoWidth?: number;
+  logoHeight?: number;
+  logoClassName?: string;
   children: ReactNode;
 }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const renderLogo = () => (
+    <Image
+      src={logoSrc}
+      alt={brandLabel || "Logo"}
+      width={logoWidth}
+      height={logoHeight}
+      loading="eager"
+      className={cn("w-auto object-contain", logoClassName)}
+    />
+  );
 
   const isActive = (item: NavItem) => {
     if (item.activeMatch) return item.activeMatch(pathname);
@@ -93,9 +102,10 @@ export function AppShell({
     <div className="flex min-h-screen bg-bg">
       {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-line bg-[#03070C] md:flex">
-        <div className="flex items-center gap-2.5 px-5 py-5">
-          <LogoMark />
-          {/* <span className="text-sm font-bold tracking-wide text-text-primary">{brandLabel}</span> */}
+        <div className="flex items-center justify-center px-5 py-5">
+          <Link href={brandHref} className="flex items-center">
+            {renderLogo()}
+          </Link>
         </div>
         {navList()}
         <div className="border-t border-line p-3">
@@ -118,12 +128,9 @@ export function AppShell({
           />
           <aside className="relative flex h-full w-64 flex-col border-r border-line bg-surface">
             <div className="flex items-center justify-between px-5 py-5">
-              <div className="flex items-center gap-2.5">
-                <LogoMark />
-                <span className="text-sm font-bold tracking-wide text-text-primary">
-                  {brandLabel}
-                </span>
-              </div>
+              <Link href={brandHref} className="flex items-center gap-2.5">
+                {renderLogo()}
+              </Link>
               <button
                 onClick={() => setDrawerOpen(false)}
                 aria-label="Close menu"
@@ -146,16 +153,19 @@ export function AppShell({
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-line bg-[#181C21] px-4 py-3 backdrop-blur md:px-6">
-          <button
-            onClick={() => setDrawerOpen(true)}
-            className="rounded-lg p-2 text-text-muted hover:bg-surface-raised md:hidden"
-            aria-label="Open menu"
-          >
-            <Menu className="size-5" />
-          </button>
-          <div className="flex-1">{topbar}</div>
-        </header>
+        <div className="sticky top-0 z-30">
+          {banner}
+          <header className="flex items-center justify-between gap-4 border-b border-line bg-[#181C21] px-4 py-3 backdrop-blur md:px-6">
+            <button
+              onClick={() => setDrawerOpen(true)}
+              className="rounded-lg p-2 text-text-muted hover:bg-surface-raised md:hidden"
+              aria-label="Open menu"
+            >
+              <Menu className="size-5" />
+            </button>
+            <div className="flex-1">{topbar}</div>
+          </header>
+        </div>
         <main className="flex-1 px-4 py-6 md:px-6 md:py-8">{children}</main>
       </div>
     </div>

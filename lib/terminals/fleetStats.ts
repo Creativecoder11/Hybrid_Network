@@ -1,4 +1,5 @@
 import "server-only";
+import { currentDayOfMonth } from "@/lib/usage/period";
 import type { TerminalRecord } from "./types";
 
 // App-computed fleet aggregates, derived from the already-fetched
@@ -56,7 +57,7 @@ export function computeFleetOverview(terminals: TerminalRecord[]): FleetOverview
   const totalGB = terminals.reduce((s, t) => s + t.usage.totalBytes / 1e9, 0);
   const priorityGB = terminals.reduce((s, t) => s + (t.usage.priorityBytes ?? 0) / 1e9, 0);
   const standardGB = terminals.reduce((s, t) => s + (t.usage.standardBytes ?? 0) / 1e9, 0);
-  const dayOfMonth = new Date().getDate();
+  const dayOfMonth = currentDayOfMonth();
   const avgDailyGB = dayOfMonth > 0 ? totalGB / dayOfMonth : 0;
 
   return {
