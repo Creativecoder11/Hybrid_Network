@@ -61,6 +61,22 @@ export type PlanOption = {
   speedMbps: number | null;
 };
 
+export type VesselOption = {
+  vesselId: string;
+  /** Primary display name (serviceLineNickname || vesselName || vesselId). */
+  name: string;
+  vesselName: string;
+  serviceLineNickname: string;
+  serviceLineNumber: string;
+  vesselSerialNumber: string;
+  serviceLineActive: boolean;
+  status: string;
+  kitSerialNumbers: string[];
+  assignedAccountId: string | null;
+  assignedAccountNumber: string | null;
+  assignedCustomerName: string | null;
+};
+
 export type CustomerStats = {
   total: number;
   active: number;

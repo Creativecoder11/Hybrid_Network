@@ -73,6 +73,37 @@ export default async function PortalUsagePage({ searchParams }: { searchParams: 
 
       {hasStarlink && (
         <>
+          <Card className="p-5">
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-base font-semibold text-text-primary">Usage, last {range.label.replace(/^1 /, "")}</p>
+                {chart.rows.length > 0 && (
+                  <p className="mt-1 text-2xl font-bold text-text-primary">
+                    {chart.kind === "hourly" ? "About " : ""}
+                    {chartTotalGB.toFixed(2)} GB
+                  </p>
+                )}
+                <p className="mt-1 text-xs text-text-muted">
+                  {chart.kind === "hourly"
+                    ? "All vessels combined, by hour in Sydney time. Estimated from connection speed, so it can differ from billed usage."
+                    : "All vessels combined, by day (UTC). Includes non-billable data."}
+                </p>
+              </div>
+              <UsageRangeFilter value={range.value} />
+            </div>
+            {chart.error && (
+              <p className="mb-3 flex items-center gap-2 rounded-lg border border-amber/30 bg-amber/10 px-3 py-2 text-xs text-amber">
+                <AlertTriangle className="size-3.5 shrink-0" />
+                {chart.rows.length > 0 ? `Some service lines couldn't be loaded: ${chart.error}` : chart.error}
+              </p>
+            )}
+            {chart.rows.length > 0 ? (
+              chart.kind === "hourly" ? <HourlyUsageChart data={chart.rows} /> : <DailyUsageChart data={chart.rows} />
+            ) : (
+              !chart.error && <p className="py-8 text-center text-sm text-text-muted">No usage data available for this period.</p>
+            )}
+          </Card>
+
           {reporting.length > 0 && (
             <Card className="p-5">
               <div className="flex flex-wrap items-start justify-between gap-4">
@@ -177,37 +208,6 @@ export default async function PortalUsagePage({ searchParams }: { searchParams: 
               );
             })}
           </div>
-
-          <Card className="p-5">
-            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p className="text-base font-semibold text-text-primary">Usage, last {range.label.replace(/^1 /, "")}</p>
-                {chart.rows.length > 0 && (
-                  <p className="mt-1 text-2xl font-bold text-text-primary">
-                    {chart.kind === "hourly" ? "About " : ""}
-                    {chartTotalGB.toFixed(2)} GB
-                  </p>
-                )}
-                <p className="mt-1 text-xs text-text-muted">
-                  {chart.kind === "hourly"
-                    ? "All vessels combined, by hour in Sydney time. Estimated from connection speed, so it can differ from billed usage."
-                    : "All vessels combined, by day (UTC). Includes non-billable data."}
-                </p>
-              </div>
-              <UsageRangeFilter value={range.value} />
-            </div>
-            {chart.error && (
-              <p className="mb-3 flex items-center gap-2 rounded-lg border border-amber/30 bg-amber/10 px-3 py-2 text-xs text-amber">
-                <AlertTriangle className="size-3.5 shrink-0" />
-                {chart.rows.length > 0 ? `Some service lines couldn't be loaded: ${chart.error}` : chart.error}
-              </p>
-            )}
-            {chart.rows.length > 0 ? (
-              chart.kind === "hourly" ? <HourlyUsageChart data={chart.rows} /> : <DailyUsageChart data={chart.rows} />
-            ) : (
-              !chart.error && <p className="py-8 text-center text-sm text-text-muted">No usage data available for this period.</p>
-            )}
-          </Card>
         </>
       )}
     </div>

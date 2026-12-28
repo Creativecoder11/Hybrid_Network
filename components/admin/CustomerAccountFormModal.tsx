@@ -9,6 +9,8 @@ import { Select } from "@/components/ui/Select";
 import { Label } from "@/components/ui/Label";
 import { Button } from "@/components/ui/Button";
 import { PlanSelect } from "@/components/admin/PlanSelect";
+import { VesselSelect } from "@/components/admin/VesselSelect";
+import { useAdminVessels } from "@/lib/hooks/useAdminVessels";
 import { saveCustomerAccountAction } from "@/lib/actions/accounts";
 import type { ActionState } from "@/lib/actions/customers";
 import type { CustomerAccountRow, PlanOption } from "@/lib/types/admin";
@@ -42,6 +44,17 @@ export function CustomerAccountFormModal({
     (account?.vessels ?? []).map((v, key) => ({ ...v, key }))
   );
   const nextKey = useRef(vessels.length);
+  const {
+    vessels: vesselOptions,
+    isLoading: vesselsLoading,
+    isValidating: vesselsValidating,
+    error: vesselsError,
+    refresh: refreshVessels,
+  } = useAdminVessels(true);
+
+  function updateVessel(key: number, vesselId: string, vesselName: string) {
+    setVessels((list) => list.map((x) => (x.key === key ? { ...x, vesselId, vesselName } : x)));
+  }
 
   function addVessel() {
     // The first vessel takes over a plan still held by the account itself.
@@ -133,13 +146,20 @@ export function CustomerAccountFormModal({
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="sm:col-span-2">
-                    <Field label="Starlink Vessel ID" required>
-                      <Input
+                    <Field label="Starlink Vessel" required>
+                      <VesselSelect
                         name="vesselId"
-                        defaultValue={v.vesselId}
-                        required
-                        placeholder="e.g. 019ff593-6557-785c-ac33-36d11b7f301c"
-                        className="font-mono text-xs"
+                        value={v.vesselId}
+                        fallbackName={v.vesselName}
+                        onChange={(vesselId, vesselName) => updateVessel(v.key, vesselId, vesselName)}
+                        vessels={vesselOptions}
+                        loading={vesselsLoading}
+                        refreshing={vesselsValidating}
+                        loadError={vesselsError}
+                        onRefresh={refreshVessels}
+                        excludeAccountId={account?.id}
+                        takenVesselIds={vessels.filter((x) => x.key !== v.key).map((x) => x.vesselId)}
+                        placeholder="Search & select a vessel..."
                       />
                     </Field>
                   </div>

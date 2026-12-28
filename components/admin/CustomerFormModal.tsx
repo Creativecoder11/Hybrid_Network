@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { PlanSelect } from "@/components/admin/PlanSelect";
+import { VesselSelect } from "@/components/admin/VesselSelect";
+import { useAdminVessels } from "@/lib/hooks/useAdminVessels";
 import { createCustomerAction, updateCustomerAction, type ActionState } from "@/lib/actions/customers";
 import type { CustomerRow, PlanOption } from "@/lib/types/admin";
 
@@ -53,11 +55,24 @@ export function CustomerFormModal({
   const [state, formAction, isPending] = useActionState<ActionState, FormData>(action, undefined);
   const [status, setStatus] = useState<"ACTIVE" | "SUSPENDED" | "INVITED">(customer?.status ?? "ACTIVE");
   const [trackingEnabled, setTrackingEnabled] = useState(customer?.trackingEnabled !== false);
-  const [vessels, setVessels] = useState<{ key: number }[]>(() => (mode === "create" ? [{ key: 0 }] : []));
+  const [vessels, setVessels] = useState<{ key: number; vesselId: string; vesselName: string }[]>(() =>
+    mode === "create" ? [{ key: 0, vesselId: "", vesselName: "" }] : []
+  );
   const nextVesselKey = useRef(1);
+  const {
+    vessels: vesselOptions,
+    isLoading: vesselsLoading,
+    isValidating: vesselsValidating,
+    error: vesselsError,
+    refresh: refreshVessels,
+  } = useAdminVessels(mode === "create");
 
   function addVessel() {
-    setVessels((list) => [...list, { key: nextVesselKey.current++ }]);
+    setVessels((list) => [...list, { key: nextVesselKey.current++, vesselId: "", vesselName: "" }]);
+  }
+
+  function updateVessel(key: number, vesselId: string, vesselName: string) {
+    setVessels((list) => list.map((x) => (x.key === key ? { ...x, vesselId, vesselName } : x)));
   }
 
   useEffect(() => {
@@ -294,30 +309,38 @@ export function CustomerFormModal({
             <div className="sm:col-span-2">
               <SectionLabel>Starlink / SLASH (First Account)</SectionLabel>
               <p className="-mt-2 mb-3 text-xs text-text-muted">
-                Vessel IDs come from the SLASH dashboard. Each vessel has its own Service Plan and is billed on its own
+                Select one or more vessels from SLASH. Each vessel has its own Service Plan and is billed on its own
                 usage.
               </p>
               <div className="space-y-3">
                 {vessels.map((v, i) => (
                   <div key={v.key} className="rounded-xl border border-line bg-surface-raised p-3.5">
                     <div className="mb-2 flex items-center justify-between">
-                      <p className="text-xs font-semibold text-text-primary">Vessel {i + 1}</p>
+                      <p className="text-xs font-semibold text-text-primary">{v.vesselName || `Vessel ${i + 1}`}</p>
                       <button
                         type="button"
                         onClick={() => setVessels((list) => list.filter((x) => x.key !== v.key))}
                         className="rounded-lg p-1.5 text-text-muted hover:bg-red/10 hover:text-red"
-                        aria-label={`Remove vessel ${i + 1}`}
+                        aria-label={`Remove ${v.vesselName || `vessel ${i + 1}`}`}
                       >
                         <Trash2 className="size-4" />
                       </button>
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div className="sm:col-span-2">
-                        <Field label="Starlink Vessel ID">
-                          <Input
+                        <Field label="Starlink Vessel">
+                          <VesselSelect
                             name="vesselId"
-                            placeholder="Optional, e.g. 019ff593-6557-785c-ac33-36d11b7f301c"
-                            className="font-mono text-xs"
+                            value={v.vesselId}
+                            fallbackName={v.vesselName}
+                            onChange={(vesselId, vesselName) => updateVessel(v.key, vesselId, vesselName)}
+                            vessels={vesselOptions}
+                            loading={vesselsLoading}
+                            refreshing={vesselsValidating}
+                            loadError={vesselsError}
+                            onRefresh={refreshVessels}
+                            takenVesselIds={vessels.filter((x) => x.key !== v.key).map((x) => x.vesselId)}
+                            placeholder="Optional — search & select a vessel..."
                           />
                         </Field>
                       </div>
