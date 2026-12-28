@@ -1,17 +1,21 @@
 "use client";
 
 import { useTransition, type ReactNode } from "react";
+import Link from "next/link";
 import { LayoutDashboard, Receipt, Wifi, BarChart3, Satellite, LifeBuoy, User, MapPin, AlertTriangle, FileDown, Eye, LogOut } from "lucide-react";
 import { AppShell, type NavItem } from "@/components/ui/AppShell";
 import { Avatar } from "@/components/ui/Avatar";
 import { AccountSelector } from "@/components/portal/AccountSelector";
+import { PortalAlertBell } from "@/components/portal/PortalAlertBell";
+import { usePortalNotifications } from "@/lib/hooks/useCustomerSupportNotifications";
 import { logoutAction } from "@/lib/auth/actions";
 import { exitPortalPreviewAction } from "@/lib/actions/portalPreview";
 import { PortalPreviewProvider } from "@/components/portal/PortalPreviewContext";
 import type { CurrentUser } from "@/lib/auth/dal";
 import type { PortalAccountOption } from "@/lib/types/portal";
+import type { CustomerSupportNotifications } from "@/lib/support/unread";
 
-function buildNav(trackingEnabled: boolean): NavItem[] {
+function buildNav(trackingEnabled: boolean, unreadSupportCount: number): NavItem[] {
   return [
     { label: "Overview", href: "/portal", icon: LayoutDashboard },
     { label: "My Bills", href: "/portal/bills", icon: Receipt },
@@ -23,7 +27,12 @@ function buildNav(trackingEnabled: boolean): NavItem[] {
     ...(trackingEnabled ? [{ label: "Tracking", href: "/portal/tracking", icon: MapPin }] : []),
     { label: "Alerts", href: "/portal/alerts", icon: AlertTriangle },
     { label: "Reports", href: "/portal/reports", icon: FileDown },
-    { label: "Support", href: "/portal/support", icon: LifeBuoy },
+    {
+      label: "Support",
+      href: "/portal/support",
+      icon: LifeBuoy,
+      badge: unreadSupportCount > 0 ? unreadSupportCount : undefined,
+    },
     { label: "Profile", href: "/portal/profile", icon: User },
   ];
 }
@@ -74,6 +83,7 @@ export function PortalShell({
   accounts,
   selectedAccountId,
   trackingEnabled,
+  supportNotifications,
   children,
 }: {
   user: CurrentUser;
@@ -81,14 +91,20 @@ export function PortalShell({
   accounts: PortalAccountOption[];
   selectedAccountId: string | null;
   trackingEnabled: boolean;
+  supportNotifications: CustomerSupportNotifications;
   children: ReactNode;
 }) {
   const [, startTransition] = useTransition();
   const previewing = Boolean(user.impersonation);
+  const notifications = usePortalNotifications({
+    support: supportNotifications,
+    // Loaded by the hook after mount — see app/portal/layout.tsx.
+    alerts: null,
+  });
 
   return (
     <AppShell
-      navItems={buildNav(trackingEnabled)}
+      navItems={buildNav(trackingEnabled, notifications.support.unreadCount)}
       brandLabel="ATHENA"
       brandHref="/portal"
       logoSrc="/athena-logo.png"
@@ -105,12 +121,19 @@ export function PortalShell({
             <p className="truncate text-xs font-medium uppercase tracking-widest text-text-muted">{companyLabel || "Customer Portal"}</p>
             <AccountSelector accounts={accounts} selectedId={selectedAccountId} />
           </div>
-          <div className="flex items-center gap-2.5">
-            <Avatar name={user.name} src={user.avatarUrl} size="sm" />
-            <div className="hidden text-left sm:block">
-              <p className="text-sm font-semibold leading-tight text-text-primary">{user.name}</p>
-              <p className="text-xs leading-tight text-text-muted">{user.email}</p>
-            </div>
+          <div className="flex items-center gap-3">
+            <PortalAlertBell support={notifications.support} alerts={notifications.alerts} />
+            <Link
+              href="/portal/profile"
+              className="flex items-center gap-2.5 rounded-lg p-1 transition-colors hover:bg-surface-raised"
+              title="Profile & Settings"
+            >
+              <Avatar name={user.name} src={user.avatarUrl} size="sm" />
+              <div className="hidden text-left sm:block">
+                <p className="text-sm font-semibold leading-tight text-text-primary">{user.name}</p>
+                <p className="text-xs leading-tight text-text-muted">{user.email}</p>
+              </div>
+            </Link>
           </div>
         </div>
       }

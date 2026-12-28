@@ -6,6 +6,7 @@ import { ArrowLeft } from "lucide-react";
 import { connectDB } from "@/lib/db/connect";
 import { SupportTicket } from "@/models/SupportTicket";
 import { requireRole } from "@/lib/auth/dal";
+import { markTicketCustomerRead } from "@/lib/support/unread";
 import { TicketThread } from "@/components/support/TicketThread";
 import type { TicketDetail } from "@/lib/types/support";
 
@@ -19,8 +20,19 @@ export default async function PortalTicketDetailPage({ params }: { params: Promi
 
   if (!isValidObjectId(id)) notFound();
   await connectDB();
-  const ticket = await SupportTicket.findById(id).populate("replies.author").lean();
+  const ticket = await SupportTicket.findById(id)
+    .populate("openedBy", "name role")
+    .populate("replies.author")
+    .lean();
   if (!ticket || ticket.customer.toString() !== user.customerProfileId) notFound();
+
+  // An admin previewing the portal must not mark the customer's replies as read.
+  if (ticket.customerUnread && !user.impersonation) {
+    await markTicketCustomerRead(ticket._id.toString(), user.customerProfileId);
+  }
+
+  const opener = ticket.openedBy as unknown as { name: string; role: string } | null;
+  const openedByAdmin = Boolean(opener && opener.role !== "CUSTOMER");
 
   const detail: TicketDetail = {
     id: ticket._id.toString(),
@@ -33,6 +45,8 @@ export default async function PortalTicketDetailPage({ params }: { params: Promi
     status: ticket.status,
     message: ticket.message,
     replyCount: ticket.replies.length,
+    openedByAdmin,
+    openedByName: opener?.name ?? user.name,
     assignedToId: "",
     assignedToName: "",
     createdAt: (ticket.createdAt as Date | undefined)?.toISOString() ?? "",

@@ -18,6 +18,7 @@ import {
   Satellite,
   RefreshCw,
   MonitorPlay,
+  LifeBuoy,
 } from "lucide-react";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/Card";
@@ -31,6 +32,7 @@ import { UsageHistoryEditModal } from "@/components/admin/UsageHistoryEditModal"
 import { CustomerAccountFormModal } from "@/components/admin/CustomerAccountFormModal";
 import { VesselPlanModal } from "@/components/admin/VesselPlanModal";
 import { PortalUserModal } from "@/components/admin/PortalUserModal";
+import { AdminNewTicketModal } from "@/components/admin/AdminNewTicketModal";
 import { DeleteConfirmModal } from "@/components/ui/DeleteConfirmModal";
 import { Switch } from "@/components/ui/Switch";
 import {
@@ -152,6 +154,7 @@ export function CustomerDetailClient({
   const accountNumberById = new Map(accounts.map((a) => [a.id, a.accountNumber]));
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [newTicketOpen, setNewTicketOpen] = useState(false);
   const [trackingEnabled, setTrackingEnabled] = useState(customer.trackingEnabled !== false);
   const [isPreviewPending, startPreviewTransition] = useTransition();
   const [previewingUserId, setPreviewingUserId] = useState<string | null>(null);
@@ -941,6 +944,11 @@ export function CustomerDetailClient({
                     <p className="text-xs font-bold uppercase tracking-wider text-accent-green">
                       Account Actions
                     </p>
+                    <ActionButton
+                      icon={LifeBuoy}
+                      label="Open Support Ticket for Customer"
+                      onClick={() => setNewTicketOpen(true)}
+                    />
                     {(customer.status === "INVITED" || customer.mustChangePassword) && (
                       <ActionButton
                         icon={Mail}
@@ -1027,6 +1035,20 @@ export function CustomerDetailClient({
           user={editingUser === "new" ? null : editingUser}
           onClose={() => {
             setEditingUser(null);
+            router.refresh();
+          }}
+        />
+      )}
+
+      {newTicketOpen && (
+        <AdminNewTicketModal
+          customer={{
+            id: customer.id,
+            name: customer.company || customer.name,
+            code: customer.accountNumbers[0] ?? customer.customerId ?? "",
+          }}
+          onClose={() => {
+            setNewTicketOpen(false);
             router.refresh();
           }}
         />

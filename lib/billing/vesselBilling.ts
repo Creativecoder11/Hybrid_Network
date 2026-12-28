@@ -115,6 +115,8 @@ export async function buildBillingQuote(params: {
       planId: plan._id.toString(),
       planName: plan.name,
       monthlyPrice: plan.monthlyPrice,
+      additionalCost: plan.additionalCost ?? 0,
+      additionalCostLabel: plan.additionalCostLabel ?? "",
       dataAllowanceGB: plan.dataAllowanceGB ?? null,
       voiceMinutes: plan.voiceMinutes ?? null,
       overageRatePerGB: plan.overageRatePerGB ?? 0,

@@ -26,6 +26,8 @@ export type VesselBillingInput = {
   planId: string | null;
   planName: string;
   monthlyPrice: number;
+  additionalCost?: number;
+  additionalCostLabel?: string;
   dataAllowanceGB: number | null;
   voiceMinutes: number | null;
   overageRatePerGB: number;
@@ -65,6 +67,17 @@ export function computeVesselCharges(v: VesselBillingInput): VesselCharges {
       amount: roundCurrency(v.monthlyPrice),
     },
   ];
+
+  if (v.additionalCost && v.additionalCost > 0) {
+    lineItems.push({
+      ...tags,
+      description: `${label} — ${v.additionalCostLabel || "Additional Cost"}`,
+      quantity: 1,
+      unit: "month",
+      unitPrice: v.additionalCost,
+      amount: roundCurrency(v.additionalCost),
+    });
+  }
 
   if (v.dataAllowanceGB !== null) {
     const overageGB = Math.max(0, usedGB - v.dataAllowanceGB);

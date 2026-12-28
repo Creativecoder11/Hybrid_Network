@@ -106,3 +106,35 @@ export type BillingStats = {
   cycleLabel: string;
   cycleDaysLeft: number;
 };
+
+export type RecurringCustomerOption = {
+  id: string;
+  accountId: string;
+  label: string;
+  customerCode: string;
+  customerSince: string;
+  planName: string;
+  planMonthlyPrice: number;
+  planCurrency: string;
+};
+
+export type RecurringInvoiceRow = {
+  id: string;
+  customerId: string;
+  customerName: string;
+  accountNumber: string;
+  description: string;
+  amount: number;
+  currency: string;
+  termMonths: number;
+  cyclesGenerated: number;
+  billingDay: number;
+  paymentTermsDays: number;
+  autoSend: boolean;
+  startDate: string;
+  nextIssueDate: string | null;
+  endDate: string | null;
+  status: "ACTIVE" | "PAUSED" | "COMPLETED" | "CANCELLED";
+  lastError: string;
+  createdAt: string;
+};

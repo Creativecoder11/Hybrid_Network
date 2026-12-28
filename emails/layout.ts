@@ -18,8 +18,13 @@ function getLogoUrl(): string {
   return `${domainRoot}/hybrid-logo.png`;
 }
 
-export function emailLayout(bodyHtml: string): string {
+const DEFAULT_FOOTER_HTML =
+  "Hybrid Networks &middot; This is an automated message, please do not reply directly to this email.";
+
+/** `footerHtml` replaces the default footer line; it is inserted as-is, so escape any dynamic values. */
+export function emailLayout(bodyHtml: string, options?: { footerHtml?: string }): string {
   const logoUrl = getLogoUrl();
+  const footerHtml = options?.footerHtml ?? DEFAULT_FOOTER_HTML;
   return `<!DOCTYPE html>
 <html>
   <body style="margin:0;padding:0;background-color:#0B0F14;font-family:Arial,Helvetica,sans-serif;">
@@ -39,7 +44,7 @@ export function emailLayout(bodyHtml: string): string {
             </tr>
             <tr>
               <td style="padding:20px 32px;border-top:1px solid #232A33;color:#6B7280;font-size:12px;">
-                Hybrid Networks &middot; This is an automated message, please do not reply directly to this email.
+                ${footerHtml}
               </td>
             </tr>
           </table>

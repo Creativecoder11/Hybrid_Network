@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { LifeBuoy, Search, Eye, Ticket, Clock, CheckCircle2, XCircle } from "lucide-react";
+import { LifeBuoy, Search, Eye, Plus } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -14,8 +14,10 @@ import { StatCard } from "@/components/ui/StatCard";
 import { Pagination } from "@/components/ui/Pagination";
 import { TableContainer, Table, THead, TBody, TR, TH, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Button } from "@/components/ui/Button";
+import { AdminNewTicketModal } from "@/components/admin/AdminNewTicketModal";
 import { assignTicketAction } from "@/lib/actions/support";
-import type { AgentOption, TicketRow, TicketStats } from "@/lib/types/support";
+import type { AgentOption, TicketCustomerOption, TicketRow, TicketStats } from "@/lib/types/support";
 
 const CATEGORY_LABEL: Record<TicketRow["category"], string> = {
   BILLING: "Billing",
@@ -34,6 +36,7 @@ export function AdminSupportClient({
   sort,
   stats,
   agents,
+  customers,
 }: {
   tickets: TicketRow[];
   total: number;
@@ -44,6 +47,7 @@ export function AdminSupportClient({
   sort: string;
   stats: TicketStats;
   agents: AgentOption[];
+  customers: TicketCustomerOption[];
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -51,6 +55,7 @@ export function AdminSupportClient({
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [assigning, setAssigning] = useState<string | null>(null);
+  const [newTicketOpen, setNewTicketOpen] = useState(false);
   const [searchInput, setSearchInput] = useState(q);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -101,9 +106,15 @@ export function AdminSupportClient({
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-2xl font-bold text-text-primary">Support tickets</p>
-        <p className="text-sm text-text-muted">View, search, and manage all customer accounts.</p>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-2xl font-bold text-text-primary">Support tickets</p>
+          <p className="text-sm text-text-muted">View, search, and manage all customer accounts.</p>
+        </div>
+        <Button onClick={() => setNewTicketOpen(true)}>
+          <Plus className="size-4" />
+          New Ticket
+        </Button>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -204,14 +215,45 @@ export function AdminSupportClient({
                       <Checkbox checked={selected.has(t.id)} onChange={() => toggleOne(t.id)} />
                     </TD>
                     <TD className="font-mono text-xs text-text-secondary">
-                      <Link href={`/admin/support/${t.id}`} className="font-medium text-accent-blue hover:underline">
-                        #{t.ticketNumber}
-                      </Link>
+                      <div className="flex items-center gap-1.5">
+                        {t.adminUnread && <span className="size-2 shrink-0 rounded-full bg-red" aria-hidden />}
+                        <Link
+                          href={`/admin/support/${t.id}`}
+                          className={`text-accent-blue hover:underline ${t.adminUnread ? "font-bold" : "font-medium"}`}
+                        >
+                          #{t.ticketNumber}
+                        </Link>
+                      </div>
                     </TD>
-                    <TD className="max-w-xs text-text-primary">{t.subject}</TD>
-                    <TD>
-                      <p className="text-text-primary">{t.customerName}</p>
-                      {t.customerCode && <p className="text-xs text-accent-green">{t.customerCode}</p>}
+                    <TD className="max-w-xs text-text-primary">
+                      <p
+                        className={`block max-w-xs truncate ${t.adminUnread ? "font-semibold" : ""}`}
+                        title={t.subject}
+                      >
+                        {t.subject}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {t.adminUnread && (
+                          <Badge tone="red">
+                            {t.replyCount > 0 ? "New reply" : "New"}
+                          </Badge>
+                        )}
+                        {t.openedByAdmin && (
+                          <Badge tone="blue">
+                            By Support
+                          </Badge>
+                        )}
+                      </div>
+                    </TD>
+                    <TD className="max-w-[200px]">
+                      <p className="block max-w-[200px] truncate text-text-primary" title={t.customerName}>
+                        {t.customerName}
+                      </p>
+                      {t.customerCode && (
+                        <p className="block max-w-[200px] truncate text-xs text-accent-green" title={t.customerCode}>
+                          {t.customerCode}
+                        </p>
+                      )}
                     </TD>
                     <TD>
                       <Badge tone="neutral">{CATEGORY_LABEL[t.category]}</Badge>
@@ -263,6 +305,8 @@ export function AdminSupportClient({
           </TableContainer>
         )}
       </div>
+
+      {newTicketOpen && <AdminNewTicketModal customers={customers} onClose={() => setNewTicketOpen(false)} />}
     </div>
   );
 }

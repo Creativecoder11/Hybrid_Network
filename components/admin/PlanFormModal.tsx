@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/Switch";
 import { savePlanAction } from "@/lib/actions/plans";
 import type { ActionState } from "@/lib/actions/customers";
 import type { PlanFull } from "@/lib/types/plan";
+import { PLAN_PROVIDERS, PLAN_PROVIDER_MAX_LENGTH, PLAN_PROVIDER_OTHER as OTHER } from "@/lib/plans/providers";
 
 function Field({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
   return (
@@ -20,9 +21,47 @@ function Field({ label, required, children }: { label: string; required?: boolea
   );
 }
 
+/** Narrow symbol for an ISO currency code ("USD" → "$"); "$" when the code isn't valid yet. */
+function currencySymbol(code: string): string {
+  try {
+    const part = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: code.trim().toUpperCase() || "USD",
+      currencyDisplay: "narrowSymbol",
+    })
+      .formatToParts(0)
+      .find((p) => p.type === "currency");
+    return part?.value ?? "$";
+  } catch {
+    return "$";
+  }
+}
+
+/** Show a stored rate as money: 0 → "0.00", 2.5 → "2.50". */
+function toMoney(value: number | null | undefined): string | undefined {
+  return value == null ? undefined : value.toFixed(2);
+}
+
+/** Re-format what the admin typed to two decimals once they leave the field. */
+function formatMoneyOnBlur(e: React.FocusEvent<HTMLInputElement>) {
+  const raw = e.currentTarget.value.trim();
+  if (raw === "") return;
+  const n = Number(raw);
+  if (Number.isFinite(n)) e.currentTarget.value = n.toFixed(2);
+}
+
 export function PlanFormModal({ plan, onClose }: { plan: PlanFull | null; onClose: () => void }) {
   const [state, formAction, isPending] = useActionState<ActionState, FormData>(savePlanAction, undefined);
   const [isActive, setIsActive] = useState(plan?.isActive ?? true);
+  // A saved provider that isn't a preset was typed in under "Other".
+  const isPreset = !!plan && (PLAN_PROVIDERS as readonly string[]).includes(plan.provider);
+  const [providerChoice, setProviderChoice] = useState(!plan ? "Starlink" : isPreset ? plan.provider : OTHER);
+  const initialCustom = plan && !isPreset ? plan.provider : "";
+  const [currency, setCurrency] = useState(plan?.currency ?? "USD");
+  const symbol = currencySymbol(currency);
+  const moneyIcon = <span className="text-sm">{symbol}</span>;
+  // Multi-letter symbols (e.g. "CHF") need more room than the default icon padding.
+  const moneyPadding = symbol.length > 1 ? "pl-12" : undefined;
 
   useEffect(() => {
     if (state?.success) onClose();
@@ -56,12 +95,27 @@ export function PlanFormModal({ plan, onClose }: { plan: PlanFull | null; onClos
             </Field>
           </div>
           <Field label="Provider" required>
-            <Select name="provider" defaultValue={plan?.provider ?? "Starlink"} required>
-              <option value="Starlink">Starlink</option>
-              <option value="Fiber">Fiber</option>
-              <option value="VSAT">VSAT</option>
-              <option value="Other">Other</option>
+            <Select name="provider" value={providerChoice} onChange={(e) => setProviderChoice(e.target.value)} required>
+              {PLAN_PROVIDERS.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+              <option value={OTHER}>Other</option>
             </Select>
+            {providerChoice === OTHER && (
+              <div className="mt-3">
+                <Field label="Provider Name" required>
+                  <Input
+                    name="providerCustom"
+                    defaultValue={initialCustom}
+                    required
+                    maxLength={PLAN_PROVIDER_MAX_LENGTH}
+                    placeholder="e.g. Thuraya"
+                  />
+                </Field>
+              </div>
+            )}
           </Field>
           <Field label="Plan Type">
             <Select name="planType" defaultValue={plan?.planType ?? "DATA"}>
@@ -71,10 +125,44 @@ export function PlanFormModal({ plan, onClose }: { plan: PlanFull | null; onClos
             </Select>
           </Field>
           <Field label="Monthly Price" required>
-            <Input name="monthlyPrice" type="number" step="0.01" defaultValue={plan?.monthlyPrice} required />
+            <Input
+              name="monthlyPrice"
+              type="number"
+              step="0.01"
+              min={0}
+              inputMode="decimal"
+              placeholder="0.00"
+              icon={moneyIcon}
+              className={moneyPadding}
+              defaultValue={toMoney(plan?.monthlyPrice)}
+              onBlur={formatMoneyOnBlur}
+              required
+            />
           </Field>
           <Field label="Currency">
-            <Input name="currency" defaultValue={plan?.currency ?? "USD"} />
+            <Input name="currency" value={currency} onChange={(e) => setCurrency(e.target.value)} />
+          </Field>
+          <Field label="Additional Cost">
+            <Input
+              name="additionalCost"
+              type="number"
+              step="0.01"
+              min={0}
+              inputMode="decimal"
+              placeholder="Blank = none"
+              icon={moneyIcon}
+              className={moneyPadding}
+              defaultValue={toMoney(plan?.additionalCost || undefined)}
+              onBlur={formatMoneyOnBlur}
+            />
+          </Field>
+          <Field label="Additional Cost Description">
+            <Input
+              name="additionalCostLabel"
+              maxLength={80}
+              placeholder="e.g. TAC fee"
+              defaultValue={plan?.additionalCostLabel}
+            />
           </Field>
           <Field label="Data Allowance (GB)">
             <Input
@@ -104,10 +192,32 @@ export function PlanFormModal({ plan, onClose }: { plan: PlanFull | null; onClos
             />
           </Field>
           <Field label="Overage Rate / GB">
-            <Input name="overageRatePerGB" type="number" step="0.01" defaultValue={plan?.overageRatePerGB} />
+            <Input
+              name="overageRatePerGB"
+              type="number"
+              step="0.01"
+              min={0}
+              inputMode="decimal"
+              placeholder="0.00"
+              icon={moneyIcon}
+              className={moneyPadding}
+              defaultValue={toMoney(plan?.overageRatePerGB)}
+              onBlur={formatMoneyOnBlur}
+            />
           </Field>
           <Field label="Overage Rate / Min">
-            <Input name="overageRatePerMin" type="number" step="0.01" defaultValue={plan?.overageRatePerMin} />
+            <Input
+              name="overageRatePerMin"
+              type="number"
+              step="0.01"
+              min={0}
+              inputMode="decimal"
+              placeholder="0.00"
+              icon={moneyIcon}
+              className={moneyPadding}
+              defaultValue={toMoney(plan?.overageRatePerMin)}
+              onBlur={formatMoneyOnBlur}
+            />
           </Field>
           <Field label="Speed (Mbps)">
             <Input name="speedMbps" type="number" step="1" defaultValue={plan?.speedMbps ?? undefined} />

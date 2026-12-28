@@ -28,6 +28,8 @@ export default async function PlansPage() {
     planType: p.planType,
     monthlyPrice: p.monthlyPrice,
     currency: p.currency,
+    additionalCost: p.additionalCost ?? 0,
+    additionalCostLabel: p.additionalCostLabel ?? "",
     dataAllowanceGB: p.dataAllowanceGB ?? null,
     voiceMinutes: p.voiceMinutes ?? null,
     smsCount: p.smsCount ?? null,
