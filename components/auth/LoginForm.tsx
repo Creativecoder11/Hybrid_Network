@@ -22,7 +22,6 @@ import { Button } from "@/components/ui/Button";
 
 type LoginFormProps = {
   portalMode?: "admin" | "customer";
-  adminPortalUrl?: string;
   customerPortalUrl?: string;
 };
 
@@ -37,7 +36,6 @@ function SubmitButton({ label = "Sign In" }: { label?: string }) {
 
 export function LoginForm({
   portalMode,
-  adminPortalUrl,
   customerPortalUrl,
 }: LoginFormProps) {
   const [state, formAction] = useActionState<AuthFormState, FormData>(loginAction, undefined);
@@ -175,18 +173,6 @@ export function LoginForm({
             className="inline-flex items-center gap-1 font-semibold text-accent-green hover:underline"
           >
             Go to Customer Portal <ArrowRight className="size-3" />
-          </a>
-        </div>
-      )}
-
-      {isCustomer && adminPortalUrl && (
-        <div className="mt-5 rounded-xl border border-slate-800 bg-slate-900/40 p-3 text-center text-xs text-text-muted">
-          <span>Are you an administrator or staff? </span>
-          <a
-            href={adminPortalUrl}
-            className="inline-flex items-center gap-1 font-semibold text-blue-400 hover:underline"
-          >
-            Go to Admin Portal <ArrowRight className="size-3" />
           </a>
         </div>
       )}

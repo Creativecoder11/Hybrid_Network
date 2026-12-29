@@ -5,6 +5,7 @@ import { ActivityLog } from "@/models/ActivityLog";
 import { CdrBatch } from "@/models/CdrBatch";
 import { CdrImportBatch } from "@/models/CdrImportBatch";
 import { sendMail } from "@/lib/email/mailer";
+import { adminPortalUrl } from "@/lib/portal/urls";
 import { unallocatedCdrAlertEmailHtml } from "@/emails/templates";
 import { reasonLabel } from "./allocation";
 
@@ -55,7 +56,6 @@ export async function notifyUnallocatedRecords(params: {
       User.find({ role: "SUPER_ADMIN", status: "ACTIVE" }).select("email").lean(),
     ]);
     const recipients = Array.from(new Set([...superAdmins.map((a) => a.email), uploader?.email].filter(Boolean))) as string[];
-    const base = process.env.ADMIN_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
     const html = unallocatedCdrAlertEmailHtml({
       fileName: params.fileName,
       uploadedBy: uploader?.name ?? "an administrator",
@@ -63,7 +63,7 @@ export async function notifyUnallocatedRecords(params: {
       allocatedRows: params.allocatedRows,
       unallocatedRows: params.unallocatedRows,
       reasons,
-      reportUrl: `${base}${batchHref(params.pipeline, params.batchId)}`,
+      reportUrl: adminPortalUrl(batchHref(params.pipeline, params.batchId)),
     });
     await Promise.all(
       recipients.map((to) =>

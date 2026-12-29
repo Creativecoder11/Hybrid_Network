@@ -39,7 +39,6 @@ export async function emailInvoiceToCustomer(invoiceId: string): Promise<{ deliv
     throw new InvoiceEmailError(describePdfError(err));
   }
 
-  const portalUrl = `${process.env.CUSTOMER_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/portal/bills/${invoiceId}`;
   let delivered: boolean;
   try {
     const mail = await sendMail({
@@ -50,7 +49,6 @@ export async function emailInvoiceToCustomer(invoiceId: string): Promise<{ deliv
         invoiceNumber: invoice.invoiceNumber,
         amount: formatCurrency(invoice.total, invoice.currency),
         dueDate: formatDate(invoice.dueDate),
-        portalUrl,
       }),
       attachments: [{ filename: `${invoice.invoiceNumber}.pdf`, content: pdfBuffer }],
     });

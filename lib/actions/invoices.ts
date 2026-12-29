@@ -170,7 +170,6 @@ export async function createInvoiceAction(
     const pdfData = await buildInvoicePdfData(invoice._id.toString());
     if (pdfData) {
       const pdfBuffer = await renderInvoicePdf(pdfData);
-      const portalUrl = `${process.env.CUSTOMER_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/portal/bills/${invoice._id.toString()}`;
 
       const recipients = await getAccountNotificationEmails(customer._id, account._id);
       const to = recipients.length > 0 ? recipients : [customer.email];
@@ -183,7 +182,6 @@ export async function createInvoiceAction(
           invoiceNumber: invoice.invoiceNumber,
           amount: formatCurrency(invoice.total, invoice.currency),
           dueDate: formatDate(invoice.dueDate),
-          portalUrl,
         }),
         attachments: [{ filename: `${invoice.invoiceNumber}.pdf`, content: pdfBuffer }],
       });
@@ -245,7 +243,6 @@ export async function sendInvoiceAction(invoiceId: string): Promise<ActionState>
   if (!pdfData) return { error: "Could not build the invoice PDF." };
 
   const pdfBuffer = await renderInvoicePdf(pdfData);
-  const portalUrl = `${process.env.CUSTOMER_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/portal/bills/${invoiceId}`;
   const recipients = await getAccountNotificationEmails(customer._id, invoice.customerAccount);
   const to = recipients.length > 0 ? recipients : [customer.email];
 
@@ -257,7 +254,6 @@ export async function sendInvoiceAction(invoiceId: string): Promise<ActionState>
       invoiceNumber: invoice.invoiceNumber,
       amount: formatCurrency(invoice.total, invoice.currency),
       dueDate: formatDate(invoice.dueDate),
-      portalUrl,
     }),
     attachments: [{ filename: `${invoice.invoiceNumber}.pdf`, content: pdfBuffer }],
   });
@@ -502,7 +498,6 @@ export async function bulkSendRemindersAction(invoiceIds: string[]): Promise<Act
     const customer = await User.findById(invoice.customer);
     if (!customer) continue;
 
-    const portalUrl = `${process.env.CUSTOMER_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/portal/bills/${invoice._id.toString()}`;
     const recipients = await getAccountNotificationEmails(customer._id, invoice.customerAccount);
     const to = recipients.length > 0 ? recipients : [customer.email];
     await sendMail({
@@ -513,7 +508,6 @@ export async function bulkSendRemindersAction(invoiceIds: string[]): Promise<Act
         invoiceNumber: invoice.invoiceNumber,
         amount: formatCurrency(invoice.total, invoice.currency),
         dueDate: formatDate(invoice.dueDate),
-        portalUrl,
       }),
     });
     sent++;

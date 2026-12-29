@@ -15,14 +15,12 @@ export function generateMetadata(): Metadata {
 
 export default function LoginPage() {
   const portalMode = process.env.PORTAL_MODE as "admin" | "customer" | undefined;
-  const adminPortalUrl = process.env.ADMIN_PORTAL_URL;
   const customerPortalUrl = process.env.CUSTOMER_PORTAL_URL;
 
   return (
     <Suspense>
       <LoginForm
         portalMode={portalMode}
-        adminPortalUrl={adminPortalUrl}
         customerPortalUrl={customerPortalUrl}
       />
     </Suspense>

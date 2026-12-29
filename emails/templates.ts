@@ -1,4 +1,5 @@
 import type { UsageAlertThreshold } from "@/lib/usageAlerts/thresholds";
+import { customerLoginUrl } from "@/lib/portal/urls";
 import { emailLayout, emailButton, escapeHtml } from "./layout";
 
 export function inviteEmailHtml(params: {
@@ -29,10 +30,10 @@ export function inviteEmailHtml(params: {
     <p style="margin:16px 0 0;color:#9CA3AF;font-size:13px;">
       This link expires in 72 hours. If you did not expect this email, you can safely ignore it.
     </p>
-  `);
+  `, { customer: !isTeamInvite });
 }
 
-export function passwordResetEmailHtml(params: { name: string; actionUrl: string }) {
+export function passwordResetEmailHtml(params: { name: string; actionUrl: string; isCustomer: boolean }) {
   return emailLayout(`
     <p style="margin:0 0 16px;font-size:20px;color:#F9FAFB;">Reset your password</p>
     <p style="margin:0 0 16px;">Hi ${escapeHtml(params.name)},</p>
@@ -41,7 +42,7 @@ export function passwordResetEmailHtml(params: { name: string; actionUrl: string
     <p style="margin:16px 0 0;color:#9CA3AF;font-size:13px;">
       This link expires in 1 hour. If you did not request this, you can safely ignore this email.
     </p>
-  `);
+  `, { customer: params.isCustomer });
 }
 
 export function invoiceEmailHtml(params: {
@@ -49,7 +50,6 @@ export function invoiceEmailHtml(params: {
   invoiceNumber: string;
   amount: string;
   dueDate: string;
-  portalUrl?: string;
 }) {
   return emailLayout(`
     <p style="margin:0 0 16px;font-size:20px;color:#F9FAFB;">Invoice ${params.invoiceNumber}</p>
@@ -58,10 +58,11 @@ export function invoiceEmailHtml(params: {
       Your invoice <strong>${params.invoiceNumber}</strong> for <strong>${params.amount}</strong>
       is now available. Payment is due by <strong>${params.dueDate}</strong>.
     </p>
+    ${emailButton("Sign In to the Portal", customerLoginUrl())}
     <p style="margin:16px 0 0;color:#9CA3AF;font-size:13px;">
       A PDF copy of this invoice is attached to this email.
     </p>
-  `);
+  `, { customer: true });
 }
 
 export function invoiceReminderEmailHtml(params: {
@@ -69,7 +70,6 @@ export function invoiceReminderEmailHtml(params: {
   invoiceNumber: string;
   amount: string;
   dueDate: string;
-  portalUrl?: string;
 }) {
   return emailLayout(`
     <p style="margin:0 0 16px;font-size:20px;color:#F9FAFB;">Payment reminder: ${params.invoiceNumber}</p>
@@ -78,7 +78,8 @@ export function invoiceReminderEmailHtml(params: {
       This is a friendly reminder that invoice <strong>${params.invoiceNumber}</strong> for
       <strong>${params.amount}</strong> was due on <strong>${params.dueDate}</strong> and remains unpaid.
     </p>
-  `);
+    ${emailButton("Sign In to the Portal", customerLoginUrl())}
+  `, { customer: true });
 }
 
 export function temporaryCredentialsEmailHtml(params: {
@@ -87,16 +88,18 @@ export function temporaryCredentialsEmailHtml(params: {
   customerId?: string | null;
   email: string;
   temporaryPassword: string;
-  portalUrl: string;
   expiresAt: string;
   accountNumbers?: string[];
 }) {
-  const { name, companyName, customerId, email, temporaryPassword, portalUrl, expiresAt, accountNumbers = [] } = params;
-  const box = (label: string, value: string, valueStyle: string) =>
-    `<div style="margin:0 0 12px;padding:12px 16px;background-color:#1F2937;border-radius:8px;border:1px solid #374151;">
-       <p style="margin:0 0 4px;font-size:12px;color:#9CA3AF;text-transform:uppercase;letter-spacing:0.5px;">${label}</p>
-       <p style="margin:0;${valueStyle}">${value}</p>
-     </div>`;
+  const { name, companyName, customerId, email, temporaryPassword, expiresAt, accountNumbers = [] } = params;
+  // Table rows, not divs: Outlook drops padding on divs.
+  const row = (label: string, value: string, valueStyle: string) =>
+    `<tr>
+       <td style="padding:10px 16px;">
+         <p style="margin:0 0 4px;font-size:12px;color:#9CA3AF;text-transform:uppercase;letter-spacing:0.5px;">${label}</p>
+         <p style="margin:0;word-break:break-word;${valueStyle}">${value}</p>
+       </td>
+     </tr>`;
 
   return emailLayout(`
     <p style="margin:0 0 16px;font-size:20px;font-weight:700;color:#F9FAFB;">You're invited to the Hybrid Networks Customer Portal</p>
@@ -106,14 +109,14 @@ export function temporaryCredentialsEmailHtml(params: {
       Sign in with the temporary password below to view your devices, usage, plans and bills.
     </p>
 
-    <div style="margin:20px 0;padding:16px 16px 4px;background-color:#111827;border-radius:8px;border:1px solid #374151;">
-      ${customerId ? box("Customer ID", escapeHtml(customerId), "font-size:16px;font-weight:700;color:#4ADE80;font-family:monospace;") : ""}
-      ${accountNumbers.length > 0 ? box(accountNumbers.length === 1 ? "Customer Account" : "Customer Accounts", accountNumbers.map(escapeHtml).join(", "), "font-size:15px;font-weight:600;color:#F9FAFB;font-family:monospace;") : ""}
-      ${box("Login Email", escapeHtml(email), "font-size:15px;font-weight:600;color:#F9FAFB;")}
-      ${box("Temporary Password", escapeHtml(temporaryPassword), "font-size:18px;font-weight:700;color:#F59E0B;font-family:monospace;letter-spacing:1px;")}
-    </div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#111827" style="margin:20px 0;background-color:#111827;border:1px solid #374151;border-radius:8px;border-collapse:separate;">
+      ${customerId ? row("Customer ID", escapeHtml(customerId), "font-size:16px;font-weight:700;color:#4ADE80;font-family:monospace;") : ""}
+      ${accountNumbers.length > 0 ? row(accountNumbers.length === 1 ? "Customer Account" : "Customer Accounts", accountNumbers.map(escapeHtml).join(", "), "font-size:15px;font-weight:600;color:#F9FAFB;font-family:monospace;") : ""}
+      ${row("Login Email", escapeHtml(email), "font-size:15px;font-weight:600;color:#F9FAFB;")}
+      ${row("Temporary Password", escapeHtml(temporaryPassword), "font-size:18px;font-weight:700;color:#F59E0B;font-family:monospace;letter-spacing:1px;")}
+    </table>
 
-    ${emailButton("Sign In to the Portal", portalUrl)}
+    ${emailButton("Sign In to the Portal", customerLoginUrl())}
 
     <p style="margin:20px 0 8px;font-size:14px;font-weight:600;color:#F9FAFB;">What happens next</p>
     <ol style="margin:0 0 16px;padding-left:20px;color:#D1D5DB;font-size:13px;line-height:1.6;">
@@ -126,7 +129,7 @@ export function temporaryCredentialsEmailHtml(params: {
       This temporary password expires on <strong>${escapeHtml(expiresAt)}</strong>. If it expires, ask your
       administrator to re-send the invitation. Never share this password with anyone.
     </p>
-  `);
+  `, { customer: true });
 }
 
 export function unallocatedCdrAlertEmailHtml(params: {
@@ -224,7 +227,7 @@ export function adminTicketOpenedEmailHtml(params: {
     <p style="margin:16px 0 0;color:#9CA3AF;font-size:13px;">
       You can reply to this ticket from the Support page of your customer portal.
     </p>
-  `);
+  `, { customer: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -330,7 +333,7 @@ export function usageAlertEmail(params: { threshold: UsageAlertThreshold; accoun
     </p>
     <p style="margin:0;color:#9CA3AF;font-style:italic;">${SUPPORT_SIGNATURE.tagline}</p>
   `,
-    { footerHtml: SUPPORT_SIGNATURE.noReply }
+    { footerHtml: SUPPORT_SIGNATURE.noReply, customer: true }
   );
 
   const text = [
@@ -352,6 +355,7 @@ export function usageAlertEmail(params: { threshold: UsageAlertThreshold; accoun
     SUPPORT_SIGNATURE.team,
     `Phone: ${SUPPORT_SIGNATURE.phone}`,
     `Website: ${SUPPORT_SIGNATURE.website}`,
+    `Customer Portal: ${customerLoginUrl()}`,
     "",
     SUPPORT_SIGNATURE.tagline,
     "",

@@ -172,7 +172,8 @@ export async function consumeStartHandoff(token: string | null): Promise<string>
   if (PORTAL_MODE !== "customer") return adminFallbackUrl();
 
   const claims = await verifyHandoffToken(token, "impersonate");
-  if (!claims) return adminFallbackUrl();
+  // Unverified visitor, possibly a customer: don't reveal the admin domain.
+  if (!claims) return "/login";
 
   await connectDB();
   if (await handoffAlreadyUsed("PORTAL_PREVIEW_STARTED", claims.handoffId)) return adminFallbackUrl(claims.returnTo);

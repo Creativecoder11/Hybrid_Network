@@ -2,6 +2,7 @@ import "server-only";
 import type { HydratedDocument } from "mongoose";
 import { generateRawToken, hashToken, INVITE_TOKEN_TTL_MS } from "@/lib/auth/tokens";
 import { sendMail } from "@/lib/email/mailer";
+import { adminPortalUrl, customerPortalUrl } from "@/lib/portal/urls";
 import { inviteEmailHtml } from "@/emails/templates";
 import type { UserDoc } from "@/models/User";
 
@@ -20,12 +21,8 @@ export async function issueInvite(
   user.status = "INVITED";
   await user.save();
 
-  const baseUrl = (
-    options?.isTeamInvite
-      ? (process.env.ADMIN_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000")
-      : (process.env.CUSTOMER_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000")
-  ).replace(/\/+$/, "");
-  const actionUrl = `${baseUrl}/set-password/${rawToken}`;
+  const path = `/set-password/${rawToken}`;
+  const actionUrl = options?.isTeamInvite ? adminPortalUrl(path) : customerPortalUrl(path);
 
   await sendMail({
     to: user.email,

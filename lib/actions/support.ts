@@ -7,6 +7,7 @@ import { SupportTicket } from "@/models/SupportTicket";
 import { ActivityLog } from "@/models/ActivityLog";
 import { User, CUSTOMER_PROFILE_FILTER } from "@/models/User";
 import { sendMail } from "@/lib/email/mailer";
+import { customerPortalUrl } from "@/lib/portal/urls";
 import { adminTicketOpenedEmailHtml } from "@/emails/templates";
 import { getAuthorizedUser } from "@/lib/auth/dal";
 import { previewReadOnlyError } from "@/lib/auth/previewRules";
@@ -125,7 +126,7 @@ export async function adminCreateTicketAction(
   // Best-effort notification; the ticket is already visible in the portal.
   if (customer.status !== "SUSPENDED") {
     try {
-      const portalUrl = `${process.env.CUSTOMER_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/portal/support/${ticket._id.toString()}`;
+      const portalUrl = customerPortalUrl(`/portal/support/${ticket._id.toString()}`);
       await sendMail({
         to: customer.email,
         subject: `Support ticket ${ticketNumber}: ${parsed.data.subject}`,

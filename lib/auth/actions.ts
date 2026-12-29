@@ -10,6 +10,7 @@ import { endPreview } from "@/lib/auth/impersonation";
 import { PREVIEW_READ_ONLY_ERROR } from "@/lib/auth/previewRules";
 import { generateRawToken, hashToken, RESET_TOKEN_TTL_MS } from "@/lib/auth/tokens";
 import { sendMail } from "@/lib/email/mailer";
+import { adminPortalUrl, customerPortalUrl } from "@/lib/portal/urls";
 import { passwordResetEmailHtml } from "@/emails/templates";
 import {
   loginSchema,
@@ -288,16 +289,13 @@ export async function forgotPasswordAction(
     user.resetTokenExpiry = new Date(Date.now() + RESET_TOKEN_TTL_MS);
     await user.save();
 
-    const baseUrl = (
-      user.role === "CUSTOMER"
-        ? (process.env.CUSTOMER_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000")
-        : (process.env.ADMIN_PORTAL_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000")
-    ).replace(/\/+$/, "");
-    const actionUrl = `${baseUrl}/reset-password/${rawToken}`;
+    const isCustomer = user.role === "CUSTOMER";
+    const path = `/reset-password/${rawToken}`;
+    const actionUrl = isCustomer ? customerPortalUrl(path) : adminPortalUrl(path);
     await sendMail({
       to: user.email,
       subject: "Reset your Hybrid Networks password",
-      html: passwordResetEmailHtml({ name: user.name, actionUrl }),
+      html: passwordResetEmailHtml({ name: user.name, actionUrl, isCustomer }),
     });
 
     await ActivityLog.create({ actor: user._id, action: "PASSWORD_RESET_REQUESTED" });

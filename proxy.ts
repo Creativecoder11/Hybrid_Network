@@ -15,7 +15,7 @@ const LOGGED_OUT_ONLY_PREFIXES = ["/login", "/forgot-password"];
 // A subdomain-split deployment (e.g. admin.example.com + customer.example.com,
 // each hPanel "Node.js Application" running this same codebase) sets
 // PORTAL_MODE to tell this instance which audience it's for. Any request for
-// the other portal's routes — from any visitor, logged in or not — is
+// the other portal's routes (on the customer domain, only from staff) is
 // cross-redirected to the other subdomain via ADMIN_PORTAL_URL /
 // CUSTOMER_PORTAL_URL, path and query preserved, instead of being served
 // locally. See docs/deployment.md.
@@ -40,8 +40,13 @@ export async function proxy(req: NextRequest) {
   const isAdminRoute = pathname.startsWith("/admin");
   const isPortalRoute = pathname.startsWith("/portal");
 
+  const session = await getSession();
+
   // Mode/route mismatch — send the browser to the subdomain that actually
-  // serves this portal, before even checking auth. Falls through to the
+  // serves this portal. The customer domain only does this for a signed-in
+  // staff session: anyone else asking for /admin there stays on the customer
+  // domain (login or /portal, below), so it never reveals the admin address.
+  // Falls through to the
   // normal same-origin behavior below if the target URL isn't configured
   // yet, so a half-finished env setup fails safe rather than 404ing.
   // In local development, bypass cross-domain redirection to allow testing
@@ -50,12 +55,11 @@ export async function proxy(req: NextRequest) {
     if (PORTAL_MODE === "admin" && isPortalRoute && CUSTOMER_PORTAL_URL) {
       return NextResponse.redirect(crossDomainUrl(CUSTOMER_PORTAL_URL, pathname, search));
     }
-    if (PORTAL_MODE === "customer" && isAdminRoute && ADMIN_PORTAL_URL) {
+    if (PORTAL_MODE === "customer" && isAdminRoute && session && session.role !== "CUSTOMER" && ADMIN_PORTAL_URL) {
       return NextResponse.redirect(crossDomainUrl(ADMIN_PORTAL_URL, pathname, search));
     }
   }
 
-  const session = await getSession();
   const roleHome = session?.role === "CUSTOMER" ? "/portal" : "/admin";
 
   if (pathname === "/") {
